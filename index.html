@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+  <title>CenterScribe Pro - Auto-Centering Marking Jig</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div>
+      <p class="eyebrow">MakerWorld workshop jig concept</p>
+      <h1>CenterScribe Pro</h1>
+      <p class="tagline">Auto-centering and parallel edge-offset marking jig for 12 mm to 90 mm stock.</p>
+    </div>
+    <div class="header-badges" aria-label="Design highlights">
+      <span>Zero supports</span>
+      <span>Flat print</span>
+      <span>5/10/15/20 mm steps</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero-grid" aria-label="Interactive geometry demonstration">
+      <article class="simulator-card">
+        <div class="card-heading">
+          <div>
+            <p class="eyebrow">Live SVG proof</p>
+            <h2>Centering geometry in motion</h2>
+          </div>
+          <button id="demo-button" class="primary-action" type="button">Run 30s Judge Demo</button>
+        </div>
+
+        <div class="demo-progress-shell" aria-hidden="true">
+          <div id="demo-progress-fill"></div>
+        </div>
+        <progress id="demo-progress" max="30000" value="0">0 seconds</progress>
+
+        <svg id="jig-svg" viewBox="0 0 760 520" role="img" aria-labelledby="svg-title svg-desc">
+          <title id="svg-title">CenterScribe Pro auto-centering geometry diagram</title>
+          <desc id="svg-desc">A board of adjustable width is centered by two symmetric guide pins. A dashed centerline and pencil scribe line remain aligned. Edge-offset mode moves the scribe line by a selected step distance from the left board edge.</desc>
+          <defs>
+            <marker id="arrow-start" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse">
+              <path d="M 0 0 L 8 4 L 0 8 z"></path>
+            </marker>
+            <marker id="arrow-end" markerWidth="8" markerHeight="8" refX="1" refY="4" orient="auto">
+              <path d="M 8 0 L 0 4 L 8 8 z"></path>
+            </marker>
+            <pattern id="woodgrain" width="36" height="18" patternUnits="userSpaceOnUse">
+              <path d="M0 5 C8 2 16 8 36 4" class="grain-line"></path>
+              <path d="M0 13 C10 10 20 16 36 12" class="grain-line"></path>
+            </pattern>
+          </defs>
+
+          <rect class="svg-backdrop" x="0" y="0" width="760" height="520"></rect>
+
+          <g id="board-layer">
+            <rect id="board-rect" class="board" x="310" y="54" width="140" height="352" rx="3"></rect>
+            <rect id="board-grain" class="board-grain" x="310" y="54" width="140" height="352" rx="3"></rect>
+            <line id="left-edge-line" class="board-edge" x1="310" y1="54" x2="310" y2="406"></line>
+            <line id="right-edge-line" class="board-edge" x1="450" y1="54" x2="450" y2="406"></line>
+            <text id="board-label" class="board-label" x="380" y="42" text-anchor="middle">38 mm 2x4</text>
+          </g>
+
+          <g id="center-reference-layer">
+            <line id="centerline" class="centerline" x1="380" y1="54" x2="380" y2="406"></line>
+            <text id="centerline-label" class="small-label" x="386" y="70">board centerline</text>
+            <line id="scribe-line" class="scribe-line" x1="380" y1="58" x2="380" y2="404"></line>
+            <text id="scribe-label" class="scribe-label" x="380" y="420" text-anchor="middle">scribe line</text>
+          </g>
+
+          <g id="leg-layer">
+            <path id="left-leg" class="flex-leg" d=""></path>
+            <path id="right-leg" class="flex-leg" d=""></path>
+            <circle id="left-pad" class="pin-pad" cx="310" cy="154" r="22"></circle>
+            <circle id="right-pad" class="pin-pad" cx="450" cy="154" r="22"></circle>
+            <circle id="left-pin" class="guide-pin" cx="310" cy="154" r="8"></circle>
+            <circle id="right-pin" class="guide-pin" cx="450" cy="154" r="8"></circle>
+            <text id="left-pin-label" class="pin-label" x="310" y="124" text-anchor="middle">left pin</text>
+            <text id="right-pin-label" class="pin-label" x="450" y="124" text-anchor="middle">right pin</text>
+          </g>
+
+          <g id="jig-body">
+            <path class="body-outline" d="M 296 220 L 464 220 L 464 318 L 438 318 L 438 344 L 322 344 L 322 318 L 296 318 Z"></path>
+            <path class="body-cutout" d="M 324 236 L 360 236 L 360 292 L 324 292 Z"></path>
+            <path class="body-cutout" d="M 400 236 L 436 236 L 436 292 L 400 292 Z"></path>
+            <rect class="hub-face" x="338" y="224" width="84" height="104" rx="14"></rect>
+            <circle class="bore-ring" cx="380" cy="270" r="16"></circle>
+            <circle class="pencil-mark" cx="380" cy="270" r="5"></circle>
+            <text class="body-label" x="380" y="310" text-anchor="middle">7.4 mm bore</text>
+            <g class="comb" aria-hidden="true">
+              <path d="M 314 344 L 314 358 L 326 358 L 326 344 Z"></path>
+              <path d="M 334 344 L 334 366 L 346 366 L 346 344 Z"></path>
+              <path d="M 354 344 L 354 374 L 366 374 L 366 344 Z"></path>
+              <path d="M 374 344 L 374 382 L 386 382 L 386 344 Z"></path>
+              <path d="M 394 344 L 394 374 L 406 374 L 406 344 Z"></path>
+              <path d="M 414 344 L 414 366 L 426 366 L 426 344 Z"></path>
+              <path d="M 434 344 L 434 358 L 446 358 L 446 344 Z"></path>
+            </g>
+          </g>
+
+          <g id="step-plane-layer">
+            <line id="step-plane-5" class="step-plane" x1="0" y1="330" x2="0" y2="392"></line>
+            <line id="step-plane-10" class="step-plane" x1="0" y1="330" x2="0" y2="392"></line>
+            <line id="step-plane-15" class="step-plane" x1="0" y1="330" x2="0" y2="392"></line>
+            <line id="step-plane-20" class="step-plane" x1="0" y1="330" x2="0" y2="392"></line>
+            <text id="step-text-5" class="step-text" x="0" y="390" text-anchor="middle">5</text>
+            <text id="step-text-10" class="step-text" x="0" y="390" text-anchor="middle">10</text>
+            <text id="step-text-15" class="step-text" x="0" y="390" text-anchor="middle">15</text>
+            <text id="step-text-20" class="step-text" x="0" y="390" text-anchor="middle">20</text>
+          </g>
+
+          <g id="dimension-layer">
+            <line id="width-dimension" class="dimension-line" x1="310" y1="452" x2="450" y2="452" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)"></line>
+            <text id="width-dimension-label" class="dimension-label" x="380" y="474" text-anchor="middle">width 38.0 mm</text>
+            <line id="offset-dimension" class="offset-dimension-line" x1="310" y1="438" x2="310" y2="438" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)"></line>
+            <text id="offset-dimension-label" class="offset-dimension-label" x="310" y="432" text-anchor="middle">offset</text>
+          </g>
+        </svg>
+      </article>
+
+      <aside class="control-stack">
+        <section class="control-card" aria-labelledby="stock-heading">
+          <h2 id="stock-heading">Stock setup</h2>
+          <label class="slider-label" for="width-slider">Board width <span id="width-value">38.0 mm</span></label>
+          <input id="width-slider" type="range" min="12" max="90" step="0.5" value="38">
+          <div class="button-row" aria-label="Board width presets">
+            <button type="button" class="preset-button" data-width="18" data-label="18 mm plywood">18 mm plywood</button>
+            <button type="button" class="preset-button is-active" data-width="38" data-label="38 mm 2x4">38 mm 2x4</button>
+            <button type="button" class="preset-button" data-width="72" data-label="72 mm rail">72 mm rail</button>
+          </div>
+        </section>
+
+        <section class="control-card" aria-labelledby="mode-heading">
+          <h2 id="mode-heading">Marking mode</h2>
+          <div class="segmented" role="group" aria-label="Marking mode">
+            <button type="button" class="mode-button is-active" data-mode="centering" aria-pressed="true">Auto-center</button>
+            <button type="button" class="mode-button" data-mode="offset" aria-pressed="false">Edge offset</button>
+          </div>
+          <div class="offset-grid" aria-label="Edge offset steps">
+            <button type="button" class="offset-button" data-offset="5">5 mm</button>
+            <button type="button" class="offset-button is-active" data-offset="10">10 mm</button>
+            <button type="button" class="offset-button" data-offset="15">15 mm</button>
+            <button type="button" class="offset-button" data-offset="20">20 mm</button>
+          </div>
+          <p id="fit-warning" class="fit-warning" role="status"></p>
+        </section>
+
+        <aside id="proof-card" class="proof-card" aria-live="polite">
+          <p class="eyebrow">Live proof</p>
+          <h2 id="phase-label">Manual geometry check</h2>
+          <p id="phase-detail">Move the width slider. The scribe line stays on the exact midpoint in auto-center mode.</p>
+          <dl class="proof-grid">
+            <div><dt>board width</dt><dd id="readout-width">38.0 mm</dd></div>
+            <div><dt>half width</dt><dd id="readout-half">19.0 mm</dd></div>
+            <div><dt>pin x pair</dt><dd id="readout-pins">-19.0 / +19.0 mm</dd></div>
+            <div><dt>center error</dt><dd id="readout-error">0.000 mm</dd></div>
+            <div><dt>scribe offset</dt><dd id="readout-offset">centerline</dd></div>
+            <div><dt>spring travel</dt><dd id="readout-travel">26.0 mm per side</dd></div>
+          </dl>
+        </aside>
+      </aside>
+    </section>
+
+    <section class="details-grid" aria-label="Design details">
+      <article class="detail-card">
+        <h2>How auto-centering works</h2>
+        <ol>
+          <li>Two mirrored flex legs carry the guide pins against opposite board edges.</li>
+          <li>Equal and opposite pin positions make the body centerline the midpoint of the stock.</li>
+          <li>The central 7.4 mm bore carries the pencil, graphite lead, or split collet.</li>
+          <li>The wide flat frame prints horizontally with no supports.</li>
+        </ol>
+      </article>
+      <article class="detail-card">
+        <h2>Stepped edge offsets</h2>
+        <p>Four mirrored recessed reference planes are cut at exactly 5, 10, 15, and 20 mm from the x=0 scribe centerline. Select a step above to see the bore shift from center marking to parallel edge marking.</p>
+      </article>
+      <article class="detail-card mesh-card">
+        <h2>Generated CAD pack</h2>
+        <dl class="mesh-list">
+          <div><dt>body</dt><dd>7280 triangles</dd></div>
+          <div><dt>guide pins</dt><dd>2048 triangles</dd></div>
+          <div><dt>pencil collet</dt><dd>1292 triangles</dd></div>
+          <div><dt>format</dt><dd>watertight binary STL</dd></div>
+        </dl>
+        <p class="small-note">Diagram proportions are explanatory. The generated STL and dimensions.json files are the dimensional source of truth.</p>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

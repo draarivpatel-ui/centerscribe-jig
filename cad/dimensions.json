@@ -1,0 +1,239 @@
+{
+  "body_design": {
+    "board_width_capacity_mm": [
+      12.0,
+      90.0
+    ],
+    "center_bore": {
+      "center_xy_mm": [
+        0.0,
+        0.0
+      ],
+      "collet_shank_diameter_mm": 7.2,
+      "collet_shank_diametral_clearance_mm": 0.2,
+      "diameter_mm": 7.4,
+      "diametral_clearance_mm": 0.4,
+      "pencil_nominal_mm": 7.0,
+      "radial_clearance_mm": 0.2,
+      "radius_mm": 3.7
+    },
+    "centerline": "x=0",
+    "dual_flex_leg": {
+      "beam_width_mm": 5.0,
+      "inner_gap_mm": 5.0,
+      "pin_pad_plan_mm": [
+        30.0,
+        16.0
+      ],
+      "serpentine_path_centerline_length_mm": 121.5,
+      "unconstrained_spring_length_mm": 107.5
+    },
+    "edge_offset_steps": {
+      "bands_y_mm": [
+        [
+          -46.0,
+          -43.0
+        ],
+        [
+          -41.0,
+          -38.0
+        ],
+        [
+          -36.0,
+          -33.0
+        ],
+        [
+          -31.0,
+          -28.0
+        ]
+      ],
+      "continuous_floor_under_recess_mm": 2.0,
+      "note": "Each mirrored slot end plane is exactly the stated distance from x=0.",
+      "offsets_mm": [
+        5.0,
+        10.0,
+        15.0,
+        20.0
+      ],
+      "recess_depth_from_top_mm": 6.0,
+      "reference_planes_x_mm": [
+        -20.0,
+        -15.0,
+        -10.0,
+        -5.0,
+        5.0,
+        10.0,
+        15.0,
+        20.0
+      ],
+      "slot_height_along_y_mm": 3.0
+    },
+    "guide_bores": {
+      "centers_xy_mm": [
+        [
+          -45.0,
+          38.0
+        ],
+        [
+          45.0,
+          38.0
+        ]
+      ],
+      "diameter_mm": 6.5,
+      "diametral_print_clearance_mm": 0.5,
+      "nominal_pin_shaft_diameter_mm": 6.0,
+      "radial_print_clearance_mm": 0.25,
+      "radius_mm": 3.25
+    },
+    "overall_plan_mm": [
+      104.0,
+      92.0
+    ],
+    "thickness_mm": 8.0
+  },
+  "coordinate_system": "x is across the board with x=0 on the scribe centerline, y follows board length, z=0 is the flat print-bed face",
+  "design_status": "parametric prototype; test-fit printed parts before relying on them for layout work",
+  "files": {
+    "centerscribe_body.stl": {
+      "bounding_box_mm": {
+        "max": [
+          52.0,
+          46.0,
+          8.0
+        ],
+        "min": [
+          -52.0,
+          -46.0,
+          0.0
+        ],
+        "size": [
+          104.0,
+          92.0,
+          8.0
+        ]
+      },
+      "byte_length": 364084,
+      "triangle_count": 7280,
+      "validation": {
+        "connected_components": 1,
+        "consistent_outward_winding": true,
+        "positive_signed_volume": true,
+        "problems": [],
+        "signed_volume_mm3": 39266.051,
+        "watertight_edge_pairs": true
+      },
+      "vertex_count": 3636
+    },
+    "centerscribe_guide_pins.stl": {
+      "bounding_box_mm": {
+        "max": [
+          12.8,
+          4.8,
+          13.2
+        ],
+        "min": [
+          -12.8,
+          -4.8,
+          0.0
+        ],
+        "size": [
+          25.6,
+          9.6,
+          13.2
+        ]
+      },
+      "byte_length": 102484,
+      "triangle_count": 2048,
+      "validation": {
+        "connected_components": 2,
+        "consistent_outward_winding": true,
+        "positive_signed_volume": true,
+        "problems": [],
+        "signed_volume_mm3": 890.6,
+        "watertight_edge_pairs": true
+      },
+      "vertex_count": 1028
+    },
+    "centerscribe_pencil_collet.stl": {
+      "bounding_box_mm": {
+        "max": [
+          4.985,
+          5.0,
+          17.0
+        ],
+        "min": [
+          -5.0,
+          -5.0,
+          0.0
+        ],
+        "size": [
+          9.985,
+          10.0,
+          17.0
+        ]
+      },
+      "byte_length": 64684,
+      "triangle_count": 1292,
+      "validation": {
+        "connected_components": 1,
+        "consistent_outward_winding": true,
+        "positive_signed_volume": true,
+        "problems": [],
+        "signed_volume_mm3": 547.836,
+        "watertight_edge_pairs": true
+      },
+      "vertex_count": 648
+    }
+  },
+  "generator": "cad/generate_centerscribe.py",
+  "guide_pin_design": {
+    "clearance_interpretation": "6.5 mm bore minus 6.0 mm shaft = 0.25 mm radial print clearance",
+    "count_in_stl": 2,
+    "head_diameter_mm": 9.6,
+    "overall_height_mm": 13.2,
+    "print_spacing_x_mm": 16.0,
+    "rib_crest_diameter_mm": 6.5,
+    "rib_style": "three shallow annular press ribs, not a helical machine thread",
+    "unribbed_shaft_diameter_mm": 6.0
+  },
+  "mesh_construction": {
+    "hole_facets_minimum": 32,
+    "note": "Circular bores are regular faceted polygons whose vertices lie on the stated radius.",
+    "stl_format": "binary little-endian float32",
+    "vertex_coordinate_quantization_mm": 1e-06
+  },
+  "pencil_collet_design": {
+    "hex_socket_across_flats_mm": 7.2,
+    "hex_socket_nominal_pencil_mm": 7.0,
+    "lead_channel_diameter_mm": 2.2,
+    "lead_nominal_diameter_mm": 2.0,
+    "lower_shank_diameter_mm": 7.2,
+    "overall_height_mm": 17.0,
+    "split_angle_degrees": 9.0,
+    "split_chord_width_at_outer_head_mm": 0.785,
+    "upper_head_diameter_mm": 10.0
+  },
+  "print_settings": {
+    "body_infill_percent": 35,
+    "body_material": "PETG preferred, PLA acceptable",
+    "body_perimeters": 4,
+    "collet_infill_percent": 30,
+    "collet_material": "PETG or nylon-like flexible filament",
+    "collet_perimeters": 3,
+    "estimated_print_time_minutes": {
+      "centerscribe_body": 95,
+      "centerscribe_guide_pins": 28,
+      "centerscribe_pencil_collet": 24
+    },
+    "layer_height_mm": 0.2,
+    "orientation": {
+      "centerscribe_body": "large flat face on build plate, stepped slots vertical",
+      "centerscribe_guide_pins": "flange face on build plate, pins upright as a spaced pair",
+      "centerscribe_pencil_collet": "small shank end on build plate, socket upward"
+    },
+    "pin_infill_percent": 60,
+    "pin_material": "PETG preferred for springy press ribs",
+    "supports": "none"
+  },
+  "units": "mm"
+}
