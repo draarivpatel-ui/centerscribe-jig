@@ -84,7 +84,17 @@ NOMINAL_PENCIL_ACROSS_FLATS = 7.0
 # so tightening the screw pulls the two slit faces toward one another.
 PINCH_SCREW_CENTER_X = 8.8
 PINCH_SCREW_CENTER_Z = 13.0
+M3_SCREW_MAJOR_DIAMETER = 3.0
 M3_CLEARANCE_RADIUS = 1.7
+M3_CLEARANCE_FACET_MARGIN = 0.005
+M3_CLEARANCE_INSCRIBED_RADIUS = M3_CLEARANCE_RADIUS + M3_CLEARANCE_FACET_MARGIN
+M3_CLEARANCE_ARC_SEGMENTS = 24
+M3_CLEARANCE_ARC_SPAN_RAD = 1.5 * math.pi
+M3_CLEARANCE_INSCRIBED_COMPENSATION = 1.0 / math.cos(
+    M3_CLEARANCE_ARC_SPAN_RAD / (2.0 * M3_CLEARANCE_ARC_SEGMENTS)
+)
+M3_CLEARANCE_POLYGON_RADIUS = M3_CLEARANCE_INSCRIBED_RADIUS * M3_CLEARANCE_INSCRIBED_COMPENSATION
+M3_CLEARANCE_APEX_DEPTH = math.sqrt(2.0) * M3_CLEARANCE_POLYGON_RADIUS
 M3_NUT_ACROSS_FLATS = 5.5
 NUT_POCKET_ACROSS_FLATS = 5.8
 NUT_POCKET_DEPTH = 2.9
@@ -748,15 +758,13 @@ def hex_points_xy(across_flats):
     ]
 
 
-def teardrop_xz_points(cx, cz, radius, steps=16):
-    # The lower half of the in-use horizontal bore is a 45-degree pointed
-    # teardrop.  In the inverted print orientation that point becomes the
-    # self-supporting ceiling of the bore.  The upper half remains circular.
-    points = []
-    for index in range(steps + 1):
-        theta = math.pi * index / steps
-        points.append((cx + radius * math.cos(theta), cz + radius * math.sin(theta)))
-    points.append((cx, cz - radius))
+def teardrop_xz_points(cx, cz):
+    radius = M3_CLEARANCE_POLYGON_RADIUS
+    points = [(cx, cz - M3_CLEARANCE_APEX_DEPTH)]
+    start_angle = -math.pi / 4.0
+    for index in range(M3_CLEARANCE_ARC_SEGMENTS + 1):
+        angle = start_angle + M3_CLEARANCE_ARC_SPAN_RAD * index / M3_CLEARANCE_ARC_SEGMENTS
+        points.append((cx + radius * math.cos(angle), cz + radius * math.sin(angle)))
     return points
 
 
@@ -830,7 +838,7 @@ def build_pencil_collet_mesh():
         (0.0, -COLLET_SLIT_HALF_WIDTH, -0.3),
     )
     screw_clearance = extrude_xz(
-        teardrop_xz_points(PINCH_SCREW_CENTER_X, PINCH_SCREW_CENTER_Z, M3_CLEARANCE_RADIUS),
+        teardrop_xz_points(PINCH_SCREW_CENTER_X, PINCH_SCREW_CENTER_Z),
         -COLLET_HEAD_HALF_WIDTH_Y - 0.3,
         NUT_POCKET_BACK_Y + 0.05,
         "printable M3 pinch clearance bore",
@@ -1008,13 +1016,13 @@ def write_outputs(output_dir):
     hex_corner_radius = PENCIL_HEX_ACROSS_FLATS / math.sqrt(3.0)
     min_collet_wall = COLLET_SHANK_RADIUS - hex_corner_radius
     nut_pocket_circumradius = NUT_POCKET_ACROSS_FLATS / math.sqrt(3.0)
-    teardrop_floor_depth = M3_CLEARANCE_RADIUS
+    teardrop_floor_depth = M3_CLEARANCE_APEX_DEPTH
     collet_wall_clearances = {
         "shank_at_hex_corner": round(min_collet_wall, 6),
-        "pinch_bore_to_hex_socket_x": round(PINCH_SCREW_CENTER_X - M3_CLEARANCE_RADIUS - PENCIL_HEX_ACROSS_FLATS * 0.5, 6),
-        "pinch_bore_to_outer_x": round(COLLET_HEAD_XMAX - (PINCH_SCREW_CENTER_X + M3_CLEARANCE_RADIUS), 6),
+        "pinch_bore_to_hex_socket_x": round(PINCH_SCREW_CENTER_X - M3_CLEARANCE_POLYGON_RADIUS - PENCIL_HEX_ACROSS_FLATS * 0.5, 6),
+        "pinch_bore_to_outer_x": round(COLLET_HEAD_XMAX - (PINCH_SCREW_CENTER_X + M3_CLEARANCE_POLYGON_RADIUS), 6),
         "pinch_bore_below": round(PINCH_SCREW_CENTER_Z - teardrop_floor_depth - COLLET_SHANK_LENGTH, 6),
-        "pinch_bore_above": round(COLLET_HEIGHT - (PINCH_SCREW_CENTER_Z + M3_CLEARANCE_RADIUS), 6),
+        "pinch_bore_above": round(COLLET_HEIGHT - (PINCH_SCREW_CENTER_Z + M3_CLEARANCE_POLYGON_RADIUS), 6),
         "nut_pocket_to_hex_socket_x": round(PINCH_SCREW_CENTER_X - NUT_POCKET_ACROSS_FLATS * 0.5 - PENCIL_HEX_ACROSS_FLATS * 0.5, 6),
         "nut_pocket_to_outer_x": round(COLLET_HEAD_XMAX - (PINCH_SCREW_CENTER_X + NUT_POCKET_ACROSS_FLATS * 0.5), 6),
         "nut_pocket_below": round(PINCH_SCREW_CENTER_Z - nut_pocket_circumradius - COLLET_SHANK_LENGTH, 6),
@@ -1147,8 +1155,12 @@ def write_outputs(output_dir):
                 "screw_center_xz_mm": [PINCH_SCREW_CENTER_X, PINCH_SCREW_CENTER_Z],
                 "clearance_bore": {
                     "nominal_circular_diameter_mm": round(M3_CLEARANCE_RADIUS * 2.0, 6),
-                    "radial_clearance_for_m3_mm": round(M3_CLEARANCE_RADIUS - 1.5, 6),
-                    "profile": "16-facet circular upper half with a 45-degree pointed teardrop floor in use orientation",
+                    "minimum_inscribed_diameter_mm": round(M3_CLEARANCE_INSCRIBED_RADIUS * 2.0, 6),
+                    "polygon_circumscribed_diameter_mm": round(M3_CLEARANCE_POLYGON_RADIUS * 2.0, 6),
+                    "radial_clearance_for_m3_mm": round(M3_CLEARANCE_RADIUS - M3_SCREW_MAJOR_DIAMETER * 0.5, 6),
+                    "minimum_inscribed_radial_clearance_for_m3_mm": round(M3_CLEARANCE_INSCRIBED_RADIUS - M3_SCREW_MAJOR_DIAMETER * 0.5, 6),
+                    "arc_segments": M3_CLEARANCE_ARC_SEGMENTS,
+                    "profile": "compensated 24-facet 270-degree circular arc with 45-degree tangent pointed floor in use orientation",
                     "print_orientation_note": "the part is inverted for printing, so the pointed floor becomes the bore ceiling",
                     "floor_apex_depth_below_center_mm": round(teardrop_floor_depth, 6),
                     "center_xz_mm": [PINCH_SCREW_CENTER_X, PINCH_SCREW_CENTER_Z],

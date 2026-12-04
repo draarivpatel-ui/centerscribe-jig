@@ -81,7 +81,7 @@ Do not paste these until the printed part has been measured and the wording is s
 - 12.4 mm center bore with a 12.0 mm collet shank, a nominal 0.2 mm radial slip clearance
 - Split collet uses a straight vertical 7.4 mm across-flats hex socket for a nominal 7.0 mm hex pencil
 - Parallel 1.045869 mm collet split is closed by one M3 screw across the clamp ears
-- 3.4 mm teardrop M3 clearance bore and 5.8 mm across-flats captive hex-nut pocket
+- 3.4 mm nominal teardrop M3 clearance bore with a 3.41 mm minimum inscribed diameter in the CAD mesh, plus a 5.8 mm across-flats captive hex-nut pocket
 - Requires one separate M3 hex nut and one M3x16 mm screw; hardware fit is untested
 - Minimum collet shank wall at a hex corner is 1.727608 mm in CAD
 - Binary STL meshes are watertight and manifold in the included verification suite

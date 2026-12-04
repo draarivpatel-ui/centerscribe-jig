@@ -6,7 +6,7 @@ CenterScribe Pro is a rigid two-pin twist-to-center marking jig with an integrat
 
 - `cad/centerscribe_body.stl` - rigid beam with downward end lip, center bore, four guide bores, and four offset lead holes, 4388 triangles
 - `cad/centerscribe_guide_pins.stl` - spaced pair of shouldered guide pins, 2240 triangles
-- `cad/centerscribe_pencil_collet.stl` - split pinch-clamp hex collet with an M3 screw clearance bore and captive hex-nut pocket, 514 triangles
+- `cad/centerscribe_pencil_collet.stl` - split pinch-clamp hex collet with an M3 screw clearance bore and captive hex-nut pocket, 584 triangles
 - `cad/centerscribe_zero_support_plate.3mf` - three-object print-orientation plate candidate
 - `cad/generate_centerscribe.py` - parametric generator using deterministic custom meshing plus manifold3d boolean geometry for the collet
 - `cad/dimensions.json` - dimensions, tolerances, hardware data, mesh statistics, plate layout, and print settings
@@ -40,11 +40,11 @@ During centering, the lip end should trail outside the stock so it does not beco
 
 ### Pinch-clamp pencil collet
 
-The center collet is no longer only a split slip-fit sleeve. It has a parallel 1.045869 mm split running from the hex pencil socket through the positive-x clamp face. The rectangular upper boss forms the two clamp ears. A standard M3 screw passes across the split through a printable 3.4 mm teardrop clearance bore and threads into a standard M3 hex nut seated in a 5.8 mm across-flats hex pocket. Tightening the screw draws the ears together and closes the split around the pencil.
+The center collet is no longer only a split slip-fit sleeve. It has a parallel 1.045869 mm split running from the hex pencil socket through the positive-x clamp face. The rectangular upper boss forms the two clamp ears. A standard M3 screw passes across the split through a printable teardrop clearance bore with a 3.4 mm nominal circular target and a 3.41 mm minimum inscribed diameter in the CAD mesh. The screw threads into a standard M3 hex nut seated in a 5.8 mm across-flats hex pocket. Tightening the screw draws the ears together and closes the split around the pencil.
 
 The nut pocket is open on the outer clamp face so the nut can be inserted. Its hex shape resists nut rotation, and the engaged screw captures the nut axially. The nominal screw path requires 15.5 mm to pass through a 2.4 mm thick nut, so an M3x16 mm screw is the nominal minimum. Hardware is not part of the printed mesh. Screw length, nut fit, clamping force, and pencil slip resistance are unmeasured and must be checked on a real print.
 
-The M3 clearance bore uses a circular upper half with a 45 degree pointed teardrop floor in use coordinates. The collet is inverted for printing, so that pointed floor becomes the bore ceiling. The hex nut pocket has 30 degree sloped roof and floor facets because a regular hexagon cannot have 45 degree roof facets. Those facets extend only 2.9 mm along the screw axis. The verification scan finds zero horizontal down-facing area above the plate, but this is still only a geometric zero-support candidate until a real slicer preview and print are checked.
+The M3 clearance bore uses a compensated 24-facet circular arc spanning 270 degrees, closed by two 45 degree tangent facets into a pointed floor in use coordinates. The collet is inverted for printing, so that pointed floor becomes the bore ceiling. The polygon is compensated so its chord flats preserve the 3.4 mm nominal clearance circle after binary STL serialization; its widest faceted extent is 3.4265 mm. The hex nut pocket has 30 degree sloped roof and floor facets because a regular hexagon cannot have 45 degree roof facets. Those facets extend only 2.9 mm along the screw axis. The verification scan finds zero horizontal down-facing area above the plate, but this is still only a geometric zero-support candidate until a real slicer preview and print are checked.
 
 ## Fits and printable features
 
@@ -70,7 +70,9 @@ The M3 clearance bore uses a circular upper half with a 45 degree pointed teardr
 | Minimum collet shank wall at a hex corner | 1.727608 mm |
 | Minimum load-bearing collet wall or clearance wall | 1.5 mm |
 | Parallel collet split width | 1.045869 mm |
-| M3 clearance bore circular portion | 3.4 mm diameter |
+| M3 clearance bore nominal circular target | 3.4 mm diameter |
+| M3 clearance bore minimum inscribed circle | 3.41 mm diameter |
+| M3 clearance bore widest faceted extent | 3.4265 mm |
 | M3 nut pocket | 5.8 mm across flats x 2.9 mm deep |
 | Standard M3 hex nut assumed | 5.5 mm across flats x 2.4 mm thick |
 | Nut pocket flat clearance | 0.15 mm per side |
@@ -110,7 +112,7 @@ python3 cad/generate_centerscribe.py
 python3 tests/verify_stls.py
 ```
 
-The verification suite parses the binary STL files and the 3MF archive directly. It checks exact byte lengths, degenerate triangles, manifold edge counts, winding and stored normals, positive signed volumes, connected component counts, guide-bore symmetry, center and offset hole geometry, downward lip geometry, pin shoulder and contact geometry, collet shoulder and wall dimensions, split width and alignment, M3 clearance-bore geometry, captive-nut pocket depth and screw reach, print-orientation horizontal downfaces, 3MF object placement, ASCII text, offline behavior, and honesty placeholders.
+The verification suite parses the binary STL files and the 3MF archive directly. It checks exact byte lengths, degenerate triangles, manifold edge counts, winding and stored normals, positive signed volumes, connected component counts, guide-bore symmetry, center and offset hole geometry, downward lip geometry, pin shoulder and contact geometry, collet shoulder and wall dimensions, split width and alignment, M3 clearance-bore geometry, direct multi-plane maximum-inscribed-circle measurement of that bore against an M3 screw cylinder, captive-nut pocket depth and screw reach, print-orientation horizontal downfaces, 3MF object placement, ASCII text, offline behavior, and honesty placeholders.
 
 ## Offline geometry explorer
 

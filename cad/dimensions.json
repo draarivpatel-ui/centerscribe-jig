@@ -221,20 +221,20 @@
           18.0
         ]
       },
-      "byte_length": 25784,
-      "triangle_count": 514,
+      "byte_length": 29284,
+      "triangle_count": 584,
       "validation": {
         "connected_components": 1,
         "consistent_outward_winding": true,
         "positive_signed_volume": true,
         "problems": [],
-        "signed_volume_mm3": 2989.808,
+        "signed_volume_mm3": 2960.802,
         "watertight_edge_pairs": true
       },
-      "vertex_count": 255
+      "vertex_count": 290
     },
     "centerscribe_zero_support_plate.3mf": {
-      "byte_length": 56813,
+      "byte_length": 57449,
       "object_count": 3
     }
   },
@@ -295,14 +295,18 @@
         "standard_nut_nominal_thickness_mm": 2.4
       },
       "clearance_bore": {
+        "arc_segments": 24,
         "center_xz_mm": [
           8.8,
           13.0
         ],
-        "floor_apex_depth_below_center_mm": 1.7,
+        "floor_apex_depth_below_center_mm": 2.422901,
+        "minimum_inscribed_diameter_mm": 3.41,
+        "minimum_inscribed_radial_clearance_for_m3_mm": 0.205,
         "nominal_circular_diameter_mm": 3.4,
+        "polygon_circumscribed_diameter_mm": 3.4265,
         "print_orientation_note": "the part is inverted for printing, so the pointed floor becomes the bore ceiling",
-        "profile": "16-facet circular upper half with a 45-degree pointed teardrop floor in use orientation",
+        "profile": "compensated 24-facet 270-degree circular arc with 45-degree tangent pointed floor in use orientation",
         "radial_clearance_for_m3_mm": 0.2
       },
       "minimum_screw_length_mm": 16.0,
@@ -338,10 +342,10 @@
       "nut_pocket_below": 1.651368,
       "nut_pocket_to_hex_socket_x": 2.2,
       "nut_pocket_to_outer_x": 1.5,
-      "pinch_bore_above": 3.3,
-      "pinch_bore_below": 3.3,
-      "pinch_bore_to_hex_socket_x": 3.4,
-      "pinch_bore_to_outer_x": 2.7,
+      "pinch_bore_above": 3.28675,
+      "pinch_bore_below": 2.577099,
+      "pinch_bore_to_hex_socket_x": 3.38675,
+      "pinch_bore_to_outer_x": 2.68675,
       "shank_at_hex_corner": 1.727608
     }
   },

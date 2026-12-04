@@ -225,6 +225,283 @@ def horizontal_shoulder_area(triangles, z, radial_test, tolerance=3.0e-5):
     return total, count
 
 
+def signed_area_xz(points):
+    total = 0.0
+    for index, point in enumerate(points):
+        following = points[(index + 1) % len(points)]
+        total += point[0] * following[1] - following[0] * point[1]
+    return total * 0.5
+
+
+def solve_linear_3x3(matrix, rhs):
+    rows = [list(row) for row in matrix]
+    values = list(rhs)
+    for column in range(3):
+        pivot = max(range(column, 3), key=lambda row: abs(rows[row][column]))
+        if abs(rows[pivot][column]) < 1.0e-10:
+            return None
+        if pivot != column:
+            rows[column], rows[pivot] = rows[pivot], rows[column]
+            values[column], values[pivot] = values[pivot], values[column]
+        for row in range(column + 1, 3):
+            factor = rows[row][column] / rows[column][column]
+            for inner in range(column, 3):
+                rows[row][inner] -= factor * rows[column][inner]
+            values[row] -= factor * values[column]
+    result = [0.0, 0.0, 0.0]
+    for row in (2, 1, 0):
+        if abs(rows[row][row]) < 1.0e-10:
+            return None
+        result[row] = (
+            values[row] - sum(rows[row][column] * result[column] for column in range(row + 1, 3))
+        ) / rows[row][row]
+    return tuple(result)
+
+
+def convex_loop_edges_xz(points):
+    ordered = list(points)
+    if signed_area_xz(ordered) < 0.0:
+        ordered.reverse()
+    edges = []
+    for index, point in enumerate(ordered):
+        following = ordered[(index + 1) % len(ordered)]
+        dx = following[0] - point[0]
+        dz = following[1] - point[1]
+        edge_length = math.hypot(dx, dz)
+        if edge_length <= 1.0e-9:
+            continue
+        nx = -dz / edge_length
+        nz = dx / edge_length
+        edges.append((nx, nz, nx * point[0] + nz * point[1]))
+    return ordered, edges
+
+
+def maximum_inscribed_circle_xz(points):
+    ordered, edges = convex_loop_edges_xz(points)
+    best_radius = -1.0
+    best_center = None
+    for first in range(len(edges)):
+        for second in range(first + 1, len(edges)):
+            for third in range(second + 1, len(edges)):
+                matrix = []
+                rhs = []
+                for edge in (edges[first], edges[second], edges[third]):
+                    matrix.append((edge[0], edge[1], -1.0))
+                    rhs.append(edge[2])
+                solution = solve_linear_3x3(matrix, rhs)
+                if solution is None:
+                    continue
+                x_center, z_center, radius = solution
+                slack = min(nx * x_center + nz * z_center - h - radius for nx, nz, h in edges)
+                feasible_radius = radius + slack
+                if feasible_radius > best_radius:
+                    best_radius = feasible_radius
+                    best_center = (x_center, z_center)
+    if best_center is None:
+        raise AssertionError("no feasible inscribed circle in convex bore cross-section")
+    return best_radius, best_center, ordered
+
+
+def point_segment_distance_xz(point, a, b):
+    vx = b[0] - a[0]
+    vz = b[1] - a[1]
+    wx = point[0] - a[0]
+    wz = point[1] - a[1]
+    denominator = vx * vx + vz * vz
+    if denominator <= 1.0e-12:
+        return math.hypot(point[0] - a[0], point[1] - a[1])
+    parameter = max(0.0, min(1.0, (wx * vx + wz * vz) / denominator))
+    closest_x = a[0] + parameter * vx
+    closest_z = a[1] + parameter * vz
+    return math.hypot(point[0] - closest_x, point[1] - closest_z)
+
+
+def point_loop_minimum_distance_xz(point, points):
+    return min(
+        point_segment_distance_xz(point, points[index], points[(index + 1) % len(points)])
+        for index in range(len(points))
+    )
+
+
+def point_in_convex_loop_xz(point, points):
+    _ordered, edges = convex_loop_edges_xz(points)
+    return all(nx * point[0] + nz * point[1] - h >= -1.0e-7 for nx, nz, h in edges)
+
+
+def triangle_plane_intersection_xz(vertices, y_plane):
+    intersections = []
+    for index in range(3):
+        a = vertices[index]
+        b = vertices[(index + 1) % 3]
+        da = a[1] - y_plane
+        db = b[1] - y_plane
+        if abs(da) <= 1.0e-7:
+            intersections.append((a[0], a[2]))
+        if da * db < 0.0:
+            fraction = da / (da - db)
+            intersections.append((a[0] + fraction * (b[0] - a[0]), a[2] + fraction * (b[2] - a[2])))
+    unique = []
+    for point in intersections:
+        if all(math.hypot(point[0] - other[0], point[1] - other[1]) > 1.0e-7 for other in unique):
+            unique.append(point)
+    if len(unique) < 2:
+        return None
+    best = None
+    best_length = -1.0
+    for first in range(len(unique)):
+        for second in range(first + 1, len(unique)):
+            segment_length = math.hypot(unique[first][0] - unique[second][0], unique[first][1] - unique[second][1])
+            if segment_length > best_length:
+                best_length = segment_length
+                best = (unique[first], unique[second])
+    return best
+
+
+def m3_bore_cross_section(triangles, y_plane):
+    boundary = []
+    center_x = 8.8
+    center_z = 13.0
+    for triangle in triangles:
+        vertices = triangle["vertices"]
+        xs = [point[0] for point in vertices]
+        zs = [point[2] for point in vertices]
+        if max(xs) < 6.8 or min(xs) > 10.8 or max(zs) < 10.2 or min(zs) > 14.95:
+            continue
+        normal_vector = cross(sub(vertices[1], vertices[0]), sub(vertices[2], vertices[0]))
+        normal_length = length(normal_vector)
+        if normal_length <= 1.0e-9 or abs(normal_vector[1]) / normal_length > 1.0e-5:
+            continue
+        segment = triangle_plane_intersection_xz(vertices, y_plane)
+        if segment is None:
+            continue
+        for point in segment:
+            if math.hypot(point[0] - center_x, point[1] - center_z) > 2.8:
+                continue
+            if all(math.hypot(point[0] - other[0], point[1] - other[1]) > 2.0e-5 for other in boundary):
+                boundary.append(point)
+    boundary.sort(key=lambda point: math.atan2(point[1] - center_z, point[0] - center_x))
+    return boundary
+
+
+def measure_m3_bore_cross_sections(triangles):
+    measurements = []
+    for y_plane in (-8.0, -7.5, -4.0, -0.6, 0.6, 2.0, 4.0, 5.0):
+        boundary = m3_bore_cross_section(triangles, y_plane)
+        radius, center, ordered = maximum_inscribed_circle_xz(boundary)
+        nominal_radius = point_loop_minimum_distance_xz((8.8, 13.0), ordered)
+        measurements.append(
+            {
+                "y": y_plane,
+                "point_count": len(boundary),
+                "radius": radius,
+                "diameter": radius * 2.0,
+                "center": center,
+                "nominal_inside": point_in_convex_loop_xz((8.8, 13.0), ordered),
+                "nominal_radius": nominal_radius,
+                "nominal_diameter": nominal_radius * 2.0,
+                "area": abs(signed_area_xz(ordered)),
+            }
+        )
+    return measurements
+
+
+def m3_bore_wall_triangles(triangles):
+    walls = []
+    for triangle in triangles:
+        vertices = triangle["vertices"]
+        xs = [point[0] for point in vertices]
+        ys = [point[1] for point in vertices]
+        zs = [point[2] for point in vertices]
+        if max(ys) > 5.1001:
+            continue
+        if max(xs) < 6.8 or min(xs) > 10.8 or max(zs) < 10.2 or min(zs) > 14.95:
+            continue
+        normal_vector = cross(sub(vertices[1], vertices[0]), sub(vertices[2], vertices[0]))
+        normal_length = length(normal_vector)
+        if normal_length <= 1.0e-9 or abs(normal_vector[1]) / normal_length > 1.0e-5:
+            continue
+        walls.append(triangle)
+    return walls
+
+
+def projected_m3_bore_contour(triangles):
+    walls = m3_bore_wall_triangles(triangles)
+    contour = []
+    center_x = 8.8
+    center_z = 13.0
+    for triangle in walls:
+        for vertex in triangle["vertices"]:
+            point = (vertex[0], vertex[2])
+            if math.hypot(point[0] - center_x, point[1] - center_z) > 2.8:
+                continue
+            if all(math.hypot(point[0] - other[0], point[1] - other[1]) > 2.0e-5 for other in contour):
+                contour.append(point)
+    contour.sort(key=lambda point: math.atan2(point[1] - center_z, point[0] - center_x))
+    return walls, contour
+
+
+def line_distance_and_parameter_xz(point, a, b):
+    vx = b[0] - a[0]
+    vz = b[1] - a[1]
+    denominator = vx * vx + vz * vz
+    if denominator <= 1.0e-12:
+        return float("inf"), 0.0
+    distance = abs(vx * (point[1] - a[1]) - vz * (point[0] - a[0])) / math.sqrt(denominator)
+    parameter = ((point[0] - a[0]) * vx + (point[1] - a[1]) * vz) / denominator
+    return distance, parameter
+
+
+def merge_intervals(intervals, tolerance=2.0e-5):
+    merged = []
+    for start, end in sorted(intervals):
+        if not merged or start > merged[-1][1] + tolerance:
+            merged.append([start, end])
+        else:
+            merged[-1][1] = max(merged[-1][1], end)
+    return merged
+
+
+def m3_bore_edge_coverage(wall_triangles, contour):
+    coverage = [[] for _point in contour]
+    unmapped = []
+    for triangle_index, triangle in enumerate(wall_triangles):
+        vertices = triangle["vertices"]
+        projected = [(vertex[0], vertex[2]) for vertex in vertices]
+        ys = [vertex[1] for vertex in vertices]
+        matches = []
+        for edge_index, start in enumerate(contour):
+            end = contour[(edge_index + 1) % len(contour)]
+            if all(
+                line_distance_and_parameter_xz(point, start, end)[0] <= 3.0e-5
+                and -1.0e-5 <= line_distance_and_parameter_xz(point, start, end)[1] <= 1.0 + 1.0e-5
+                for point in projected
+            ):
+                matches.append(edge_index)
+        if len(matches) == 1:
+            coverage[matches[0]].append((min(ys), max(ys)))
+        else:
+            unmapped.append(triangle_index)
+    return coverage, unmapped
+
+
+def measure_m3_bore_wall_continuity(triangles):
+    wall_triangles, contour = projected_m3_bore_contour(triangles)
+    radius, center, ordered = maximum_inscribed_circle_xz(contour)
+    coverage, unmapped = m3_bore_edge_coverage(wall_triangles, contour)
+    return {
+        "wall_triangle_count": len(wall_triangles),
+        "contour": ordered,
+        "radius": radius,
+        "diameter": radius * 2.0,
+        "center": center,
+        "nominal_inside": point_in_convex_loop_xz((8.8, 13.0), ordered),
+        "nominal_radius": point_loop_minimum_distance_xz((8.8, 13.0), ordered),
+        "nominal_diameter": point_loop_minimum_distance_xz((8.8, 13.0), ordered) * 2.0,
+        "coverage": coverage,
+        "unmapped": unmapped,
+    }
+
+
 def load_3mf():
     path = CAD / PLATE_FILE
     with zipfile.ZipFile(str(path)) as archive:
@@ -511,28 +788,71 @@ class CenterScribeVerification(unittest.TestCase):
             for point in points
             if abs(point[1] + 8.0) <= 4.0e-5 and 6.5 <= point[0] <= 11.0 and 10.5 <= point[2] <= 15.2
         ]
-        self.assertGreaterEqual(len(mouth), 18, "missing teardrop clearance bore mouth")
+        self.assertEqual(len(mouth), 26, "missing compensated teardrop clearance bore mouth vertices")
         min_x = min(point[0] for point in mouth)
         max_x = max(point[0] for point in mouth)
         min_z = min(point[2] for point in mouth)
         max_z = max(point[2] for point in mouth)
-        self.assertAlmostEqual(max_x - min_x, 3.4, delta=4.0e-5)
+        self.assertAlmostEqual(max_x - min_x, 3.4265, delta=4.0e-5)
         self.assertAlmostEqual((min_x + max_x) * 0.5, 8.8, delta=4.0e-5)
-        self.assertAlmostEqual(max_z, 14.7, delta=4.0e-5)
-        self.assertAlmostEqual(min_z, 11.3, delta=4.0e-5)
-        self.assertTrue(any(abs(point[0] - 8.8) <= 4.0e-5 and abs(point[2] - 11.3) <= 4.0e-5 for point in mouth), "missing 45-degree teardrop apex")
+        self.assertAlmostEqual(max_z, 14.71325, delta=4.0e-5)
+        self.assertAlmostEqual(min_z, 10.577099, delta=4.0e-5)
+        self.assertTrue(any(abs(point[0] - 8.8) <= 4.0e-5 and abs(point[2] - 10.577099) <= 4.0e-5 for point in mouth), "missing 45-degree teardrop apex")
 
         mechanism = DIMENSIONS["pencil_collet_design"]["compression_mechanism"]
         bore = mechanism["clearance_bore"]
         self.assertEqual(mechanism["screw_axis"], "y")
         self.assertEqual(bore["nominal_circular_diameter_mm"], 3.4)
+        self.assertEqual(bore["minimum_inscribed_diameter_mm"], 3.41)
+        self.assertEqual(bore["polygon_circumscribed_diameter_mm"], 3.4265)
         self.assertEqual(bore["radial_clearance_for_m3_mm"], 0.2)
-        self.assertEqual(bore["floor_apex_depth_below_center_mm"], 1.7)
+        self.assertEqual(bore["minimum_inscribed_radial_clearance_for_m3_mm"], 0.205)
+        self.assertEqual(bore["arc_segments"], 24)
+        self.assertIn("270-degree circular arc", bore["profile"])
+        self.assertIn("tangent", bore["profile"])
+        self.assertEqual(bore["floor_apex_depth_below_center_mm"], 2.422901)
         walls = DIMENSIONS["pencil_collet_design"]["wall_clearances_mm"]
-        self.assertEqual(walls["pinch_bore_to_hex_socket_x"], 3.4)
-        self.assertEqual(walls["pinch_bore_to_outer_x"], 2.7)
+        self.assertEqual(walls["pinch_bore_to_hex_socket_x"], 3.38675)
+        self.assertEqual(walls["pinch_bore_to_outer_x"], 2.68675)
+        self.assertEqual(walls["pinch_bore_below"], 2.577099)
+        self.assertEqual(walls["pinch_bore_above"], 3.28675)
         self.assertGreaterEqual(walls["pinch_bore_below"], 1.5)
         self.assertGreaterEqual(walls["pinch_bore_above"], 1.5)
+
+    def test_m3_clearance_bore_inscribed_circle_passes_m3_through_bore(self):
+        triangles = MODELS["centerscribe_pencil_collet.stl"]["parsed"]["triangles"]
+        measurements = measure_m3_bore_cross_sections(triangles)
+        self.assertEqual(len(measurements), 8)
+        for measurement in measurements:
+            self.assertGreaterEqual(measurement["point_count"], 24, "incomplete bore boundary at y=%g" % measurement["y"])
+            self.assertAlmostEqual(measurement["area"], 9.806831, delta=0.002)
+            self.assertAlmostEqual(measurement["center"][0], 8.8, delta=0.002)
+            self.assertAlmostEqual(measurement["center"][1], 13.0, delta=0.002)
+            self.assertGreaterEqual(measurement["diameter"], 3.4, "maximum inscribed diameter is too small at y=%g" % measurement["y"])
+            self.assertGreaterEqual(measurement["radius"] - 1.5, 0.2, "M3 radial clearance is too small at y=%g" % measurement["y"])
+            self.assertTrue(measurement["nominal_inside"], "nominal screw center is outside the bore at y=%g" % measurement["y"])
+            self.assertGreaterEqual(measurement["nominal_diameter"], 3.4, "nominal screw axis is obstructed at y=%g" % measurement["y"])
+        minimum_diameter = min(measurement["diameter"] for measurement in measurements)
+        minimum_nominal_diameter = min(measurement["nominal_diameter"] for measurement in measurements)
+        self.assertGreaterEqual(minimum_diameter, 3.4)
+        self.assertGreaterEqual(minimum_nominal_diameter, 3.4)
+
+        continuity = measure_m3_bore_wall_continuity(triangles)
+        self.assertEqual(continuity["wall_triangle_count"], 104)
+        self.assertEqual(len(continuity["contour"]), 26)
+        self.assertEqual(continuity["unmapped"], [])
+        self.assertTrue(continuity["nominal_inside"])
+        self.assertGreaterEqual(continuity["diameter"], 3.4)
+        self.assertGreaterEqual(continuity["nominal_diameter"], 3.4)
+        self.assertAlmostEqual(continuity["center"][0], 8.8, delta=0.002)
+        self.assertAlmostEqual(continuity["center"][1], 13.0, delta=0.002)
+        for edge_coverage in continuity["coverage"]:
+            merged = merge_intervals(edge_coverage)
+            self.assertEqual(len(merged), 2, "one bore edge does not span both clamp ears")
+            self.assertAlmostEqual(merged[0][0], -8.0, delta=5.0e-5)
+            self.assertAlmostEqual(merged[0][1], -0.522934, delta=5.0e-5)
+            self.assertAlmostEqual(merged[1][0], 0.522934, delta=5.0e-5)
+            self.assertAlmostEqual(merged[1][1], 5.1, delta=5.0e-5)
 
     def test_m3_captive_nut_pocket_geometry_depth_and_screw_length(self):
         points = MODELS["centerscribe_pencil_collet.stl"]["analysis"]["points"]
