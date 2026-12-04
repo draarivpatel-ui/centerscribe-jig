@@ -537,6 +537,14 @@ class CenterScribeVerification(unittest.TestCase):
         css = (ROOT / "styles.css").read_text(encoding="ascii")
         js = (ROOT / "app.js").read_text(encoding="ascii")
         for name, source in (("index.html", html), ("styles.css", css), ("app.js", js)):
+            # index.html may carry absolute URLs only in its own first-party social preview meta tags.
+            if name == "index.html":
+                source = re.sub(
+                    r'<meta (?:property|name)="(?:og:url|og:image|twitter:image)" content="https'
+                    + r'://aariv\.xyz/centerscribe-jig/[^"]*">',
+                    "",
+                    source,
+                )
             self.assertNotRegex(source, r"https?://", name + " must not reference a network URL")
         self.assertNotRegex(js, r"fetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|import\s*\(")
         self.assertIn('src="app.js"', html)
