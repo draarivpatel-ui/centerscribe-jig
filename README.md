@@ -4,12 +4,12 @@ CenterScribe Pro is a rigid two-pin twist-to-center marking jig with an integrat
 
 ## What is included
 
-- `cad/centerscribe_body.stl` - rigid beam with downward end lip, center bore, four guide bores, and four offset lead holes, 3332 triangles
+- `cad/centerscribe_body.stl` - rigid beam with downward end lip, center bore, four guide bores, and four offset lead holes, 4388 triangles
 - `cad/centerscribe_guide_pins.stl` - spaced pair of shouldered guide pins, 2240 triangles
-- `cad/centerscribe_pencil_collet.stl` - split slip-fit hex collet with straight vertical socket, 1438 triangles
+- `cad/centerscribe_pencil_collet.stl` - split pinch-clamp hex collet with an M3 screw clearance bore and captive hex-nut pocket, 514 triangles
 - `cad/centerscribe_zero_support_plate.3mf` - three-object print-orientation plate candidate
-- `cad/generate_centerscribe.py` - pure Python standard-library parametric generator
-- `cad/dimensions.json` - dimensions, tolerances, mesh statistics, plate layout, and print settings
+- `cad/generate_centerscribe.py` - parametric generator using deterministic custom meshing plus manifold3d boolean geometry for the collet
+- `cad/dimensions.json` - dimensions, tolerances, hardware data, mesh statistics, plate layout, and print settings
 - `cad/render_centerscribe_hero.py` - Blender script for the labeled CAD hero render
 - `docs/render_hero_cad.png` - explicitly labeled CAD render, not printed-part evidence
 - `tests/verify_stls.py` - pure Python binary STL and 3MF geometry verification suite
@@ -38,6 +38,14 @@ Four small through-holes at y = 10 mm are provided for a nominal 2.0 mm lead or 
 
 During centering, the lip end should trail outside the stock so it does not become an unintended reference. During edge-offset marking, register the lip reference face flush against the board edge and use the selected small lead hole.
 
+### Pinch-clamp pencil collet
+
+The center collet is no longer only a split slip-fit sleeve. It has a parallel 1.045869 mm split running from the hex pencil socket through the positive-x clamp face. The rectangular upper boss forms the two clamp ears. A standard M3 screw passes across the split through a printable 3.4 mm teardrop clearance bore and threads into a standard M3 hex nut seated in a 5.8 mm across-flats hex pocket. Tightening the screw draws the ears together and closes the split around the pencil.
+
+The nut pocket is open on the outer clamp face so the nut can be inserted. Its hex shape resists nut rotation, and the engaged screw captures the nut axially. The nominal screw path requires 15.5 mm to pass through a 2.4 mm thick nut, so an M3x16 mm screw is the nominal minimum. Hardware is not part of the printed mesh. Screw length, nut fit, clamping force, and pencil slip resistance are unmeasured and must be checked on a real print.
+
+The M3 clearance bore uses a circular upper half with a 45 degree pointed teardrop floor in use coordinates. The collet is inverted for printing, so that pointed floor becomes the bore ceiling. The hex nut pocket has 30 degree sloped roof and floor facets because a regular hexagon cannot have 45 degree roof facets. Those facets extend only 2.9 mm along the screw axis. The verification scan finds zero horizontal down-facing area above the plate, but this is still only a geometric zero-support candidate until a real slicer preview and print are checked.
+
 ## Fits and printable features
 
 | Feature | Nominal CAD dimension |
@@ -45,8 +53,8 @@ During centering, the lip end should trail outside the stock so it does not beco
 | Beam thickness | 8.0 mm |
 | Beam overall plan including lip | 132 x 40 mm |
 | Beam overall height including downward lip | 14.0 mm |
-| Center bore | 11.8 mm diameter |
-| Collet lower shank | 11.4 mm diameter |
+| Center bore | 12.4 mm diameter |
+| Collet lower shank | 12.0 mm diameter |
 | Center bore radial slip clearance | 0.2 mm nominal |
 | Guide bores | 6.4 mm diameter |
 | Guide pin unribbed shafts | 6.0 mm diameter |
@@ -55,46 +63,54 @@ During centering, the lip end should trail outside the stock so it does not beco
 | Guide pin rib nominal radial interference | 0.05 mm |
 | Guide pin positive shoulder | flat annular seat at z = 8 mm |
 | Guide pin full-diameter contact below board face | 11.5 mm |
-| Collet height | 14.0 mm |
+| Collet height | 18.0 mm |
+| Collet clamp boss plan | 20.2 x 16.0 mm |
 | Collet hex socket | 7.4 mm across flats |
 | Nominal hex pencil size | 7.0 mm across flats |
-| Minimum collet shank wall at a hex corner | 1.428 mm |
-| Minimum split chord width at the socket flat | 0.825 mm |
+| Minimum collet shank wall at a hex corner | 1.727608 mm |
+| Minimum load-bearing collet wall or clearance wall | 1.5 mm |
+| Parallel collet split width | 1.045869 mm |
+| M3 clearance bore circular portion | 3.4 mm diameter |
+| M3 nut pocket | 5.8 mm across flats x 2.9 mm deep |
+| Standard M3 hex nut assumed | 5.5 mm across flats x 2.4 mm thick |
+| Nut pocket flat clearance | 0.15 mm per side |
 
-The collet has a straight vertical hex socket through the full part height. It has no internal funnel or internal overhang. The wider upper head forms a positive shoulder at z = 8 mm. The guide pins also have flat positive shoulders at z = 8 mm, so their protrusion depth does not depend on the small retention ribs.
+The collet has a straight vertical hex socket through the full part height. The rectangular upper clamp boss forms a broad positive shoulder at z = 8 mm. The guide pins also have flat positive shoulders at z = 8 mm, so their protrusion depth does not depend on the small retention ribs.
 
 ## Print notes
 
-- Material. PETG preferred for the body and pins. PETG or a nylon-like flexible filament is preferred for the collet. PLA is acceptable for a first fit check.
+- Material. PETG preferred for the body and pins. PETG or a nylon-like flexible filament is preferred for the collet. PLA is acceptable for a first fit check but may be less tolerant of repeated clamping.
 - Layer height. 0.2 mm.
 - Body. 4 perimeters and 35 percent infill.
 - Pins. 60 percent infill.
 - Collet. 4 perimeters and 30 percent infill.
 - Orientation. Use the orientations in `cad/centerscribe_zero_support_plate.3mf` and `cad/dimensions.json`.
-- Supports. The supplied 3MF is arranged as a zero-support orientation candidate. Open it in a slicer and inspect the actual sliced preview before printing.
-- Fit work. Lightly deburr bore rims, test-fit one pin and the collet on scrap, and measure printed features with calipers before use.
+- Supports. The supplied 3MF is arranged as a zero-support orientation candidate. Open it in a slicer and inspect the actual sliced preview before printing, especially the horizontal M3 bore and nut pocket.
+- Fit work. Lightly deburr bore rims, test-fit one pin and the collet on scrap, and measure printed features with calipers before use. Do not force the M3 nut into a shrunken pocket; measure and correct the print honestly.
 
 The STL files use work coordinates rather than print orientation. In those coordinates z = 0 is the board-contact face, positive z passes upward through the beam, and negative z protrudes below the board-contact face. The 3MF rotates the parts so broad flat faces are on the plate.
 
 ## Use sequence
 
-1. Print one body, one guide-pin pair file, and one collet.
-2. Measure the printed bores, pin shafts, collet shank, and lip before assembly.
+1. Print one body, one guide-pin pair file, and one collet. Provide one M3 hex nut and one M3x16 mm screw separately.
+2. Measure the printed bores, pin shafts, collet shank, nut pocket, clamp bore, and lip before assembly.
 3. Press the two guide pins into either the inner pair or the outer pair until their flat shoulders seat on the beam top.
-4. For centering, place the beam on the stock with the lip end trailing outside the stock edge. Twist the beam until the two pins contact opposite edges, then mark through the center bore or collet.
-5. For edge-offset marking, place the lip reference face flush against the board edge. Put a nominal 2.0 mm lead or scriber through the selected 5, 10, 15, or 20 mm hole and pull along the edge.
-6. Check the first line with a ruler or calipers before relying on the jig.
+4. Insert the M3 hex nut into the collet pocket and start the M3 screw from the opposite clamp face. Keep the clamp loose while inserting the pencil.
+5. Push the collet shank into the center bore until its shoulder seats. Tighten the M3 screw only enough to stop pencil slip, then measure and record any sanding, reaming, or hardware substitution.
+6. For centering, place the beam on the stock with the lip end trailing outside the stock edge. Twist the beam until the two pins contact opposite edges, then mark through the center bore or clamped collet.
+7. For edge-offset marking, place the lip reference face flush against the board edge. Put a nominal 2.0 mm lead or scriber through the selected 5, 10, 15, or 20 mm hole and pull along the edge.
+8. Check the first line with a ruler or calipers before relying on the jig.
 
 ## Verification
 
-Run both commands from the project folder.
+Run both commands from the project folder. Generation requires Python 3 with the `numpy` and `manifold3d` packages; the shipped STL and 3MF files can be used without regenerating them.
 
 ```sh
 python3 cad/generate_centerscribe.py
 python3 tests/verify_stls.py
 ```
 
-The verification suite parses the binary STL files and the 3MF archive directly. It checks exact byte lengths, degenerate triangles, manifold edge counts, winding and stored normals, positive signed volumes, connected component counts, guide-bore symmetry, center and offset hole geometry, downward lip geometry, pin shoulder and contact geometry, collet wall dimensions, 3MF object placement, ASCII text, offline behavior, and honesty placeholders.
+The verification suite parses the binary STL files and the 3MF archive directly. It checks exact byte lengths, degenerate triangles, manifold edge counts, winding and stored normals, positive signed volumes, connected component counts, guide-bore symmetry, center and offset hole geometry, downward lip geometry, pin shoulder and contact geometry, collet shoulder and wall dimensions, split width and alignment, M3 clearance-bore geometry, captive-nut pocket depth and screw reach, print-orientation horizontal downfaces, 3MF object placement, ASCII text, offline behavior, and honesty placeholders.
 
 ## Offline geometry explorer
 
@@ -102,4 +118,4 @@ Open `index.html` in a browser. The page has no external fonts, scripts, images,
 
 ## Status
 
-Unprinted parametric prototype. Mesh geometry is programmatically verified, and the 3MF placement is geometrically checked. Slicing, printing, measurement, physical fit, and marked-line accuracy evidence are still required before relying on the jig or publishing print-performance claims.
+Unprinted parametric prototype. Mesh geometry is programmatically verified, and the 3MF placement is geometrically checked. Slicing, printing, measurement, physical fit, clamping force, pencil slip resistance, and marked-line accuracy evidence are still required before relying on the jig or publishing print-performance claims.

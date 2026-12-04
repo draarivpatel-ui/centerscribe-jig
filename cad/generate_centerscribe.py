@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Parametric STL and 3MF generator for CenterScribe Pro.
 
-The generator uses only the Python standard library.  It writes three binary
-STL files, a zero-support print-plate 3MF, and dimensions.json.  Meshes are
-validated for paired edges, consistent winding, positive signed volume, and
-non-degenerate triangles before any file is written.
+The generator uses manifold3d boolean geometry for the pinch-clamp collet and
+otherwise uses deterministic standard-library mesh construction.  It writes
+three binary STL files, a zero-support print-plate 3MF, and dimensions.json.
+Meshes are validated for paired edges, consistent winding, positive signed
+volume, and non-degenerate triangles before any file is written.
 
 STL coordinates are use coordinates: z=0 is the board-contact face of the
 beam, positive z is upward through the beam, and negative z protrudes below
@@ -19,6 +20,12 @@ import struct
 import zipfile
 from collections import defaultdict
 from pathlib import Path
+
+try:
+    import numpy as np
+    from manifold3d import CrossSection, FillRule, Manifold, OpType
+except ImportError as exc:
+    raise SystemExit("CenterScribe generation requires the numpy and manifold3d Python packages") from exc
 
 # Body design, millimetres.  x is along the rigid beam and across the board
 # when the beam is untwisted, y is along the beam width, and z is upward from
@@ -54,20 +61,37 @@ GUIDE_RIB_CREST_RADIUS = GUIDE_RIB_CREST_DIAMETER / 2.0
 GUIDE_SHAFT_RADIAL_CLEARANCE = round((GUIDE_BORE_DIAMETER - GUIDE_PIN_SHAFT_DIAMETER) * 0.5, 6)
 GUIDE_RIB_RADIAL_INTERFERENCE = round((GUIDE_RIB_CREST_DIAMETER - GUIDE_BORE_DIAMETER) * 0.5, 6)
 
-# The center collet is deliberately larger than the original prototype so a
-# straight hex socket can keep at least 1.20 mm of wall everywhere.
-CENTER_BORE_DIAMETER = 11.8
+# The center collet is deliberately larger than the original prototype so its
+# hex socket keeps a true 1.5 mm minimum shank wall at the hex corners.
+CENTER_BORE_DIAMETER = 12.4
 CENTER_BORE_RADIUS = CENTER_BORE_DIAMETER / 2.0
-COLLET_SHANK_DIAMETER = 11.4
+CENTER_BORE_FACETS = 48
+COLLET_SHANK_DIAMETER = 12.0
 COLLET_SHANK_RADIUS = COLLET_SHANK_DIAMETER / 2.0
 COLLET_RADIAL_CLEARANCE = round((CENTER_BORE_DIAMETER - COLLET_SHANK_DIAMETER) * 0.5, 6)
-COLLET_HEAD_DIAMETER = 14.0
-COLLET_HEAD_RADIUS = COLLET_HEAD_DIAMETER / 2.0
-COLLET_HEIGHT = 14.0
+COLLET_HEIGHT = 18.0
 COLLET_SHANK_LENGTH = BODY_THICKNESS
+COLLET_HEAD_XMIN = -7.0
+COLLET_HEAD_XMAX = 13.2
+COLLET_HEAD_HALF_WIDTH_Y = 8.0
+COLLET_SHANK_SEGMENTS = 72
+COLLET_SLIT_HALF_WIDTH = COLLET_SHANK_RADIUS * math.sin(2.0 * math.pi / COLLET_SHANK_SEGMENTS)
+COLLET_SLIT_WIDTH = COLLET_SLIT_HALF_WIDTH * 2.0
 PENCIL_HEX_ACROSS_FLATS = 7.4
 NOMINAL_PENCIL_ACROSS_FLATS = 7.0
-COLLET_SPLIT_ANGLE_DEGREES = 12.8
+
+# M3 pinch-clamp hardware.  The screw axis is y, tangent to the parallel split,
+# so tightening the screw pulls the two slit faces toward one another.
+PINCH_SCREW_CENTER_X = 8.8
+PINCH_SCREW_CENTER_Z = 13.0
+M3_CLEARANCE_RADIUS = 1.7
+M3_NUT_ACROSS_FLATS = 5.5
+NUT_POCKET_ACROSS_FLATS = 5.8
+NUT_POCKET_DEPTH = 2.9
+NUT_POCKET_BACK_Y = COLLET_HEAD_HALF_WIDTH_Y - NUT_POCKET_DEPTH
+NUT_POCKET_FLAT_CLEARANCE = round((NUT_POCKET_ACROSS_FLATS - M3_NUT_ACROSS_FLATS) * 0.5, 6)
+M3_NUT_NOMINAL_THICKNESS = 2.4
+M3_MINIMUM_SCREW_LENGTH = 16.0
 
 # The four small offset holes are for a 2.0 mm lead or scribe point.  Their
 # centers are exactly 5, 10, 15, and 20 mm inside the fixed lip reference
@@ -98,8 +122,8 @@ CENTER_HOLE = {
     "cx": 0.0,
     "cy": 0.0,
     "radius": CENTER_BORE_RADIUS,
-    "square_half": 7.2,
-    "facets": LARGE_HOLE_FACETS,
+    "square_half": 7.4,
+    "facets": CENTER_BORE_FACETS,
 }
 GUIDE_HOLES = []
 for pair_name, xpos in (("inner", INNER_PIN_X), ("outer", OUTER_PIN_X)):
@@ -633,146 +657,196 @@ def build_guide_pins_mesh():
     return mesh
 
 
-def hex_radius(theta, across_flats):
-    apothem = across_flats * 0.5
-    sector = (theta + math.pi / 6.0) % (math.pi / 3.0) - math.pi / 6.0
-    return apothem / math.cos(sector)
+def close_loop(points):
+    loop = [tuple(float(value) for value in point) for point in points]
+    if loop[0] != loop[-1]:
+        loop.append(loop[0])
+    return loop
 
 
-def collet_angles():
-    angle_count = 97
-    slit_angle = math.radians(COLLET_SPLIT_ANGLE_DEGREES)
-    half_gap = slit_angle * 0.5
-    angles = [half_gap + (2.0 * math.pi - slit_angle) * index / (angle_count - 1) for index in range(angle_count)]
-    critical_angles = []
-    for step in range(12):
-        theta = math.radians(30.0 * step)
-        if theta <= half_gap + 1.0e-9 or theta >= 2.0 * math.pi - half_gap - 1.0e-9:
-            continue
-        critical_angles.append(theta)
+def signed_area_2d(points):
+    loop = close_loop(points)
+    total = 0.0
+    for index in range(len(loop) - 1):
+        x0, y0 = loop[index]
+        x1, y1 = loop[index + 1]
+        total += x0 * y1 - x1 * y0
+    return total * 0.5
 
-    def near_critical(theta):
-        return any(abs(theta - critical) < math.radians(0.8) for critical in critical_angles)
 
-    angles = [theta for theta in angles if not near_critical(theta)] + critical_angles
-    angles.sort()
-    return angles
+def positive_loop(points):
+    loop = close_loop(points)
+    if signed_area_2d(loop) < 0.0:
+        loop = list(reversed(loop))
+        loop = close_loop(loop)
+    return loop
+
+
+def cross_section(points, label):
+    section = CrossSection([positive_loop(points)], FillRule.Positive)
+    if section.is_empty() or section.area() <= 0.0:
+        raise RuntimeError(label + " cross-section is empty")
+    return section
+
+
+def check_solid(solid, label):
+    if solid.is_empty():
+        raise RuntimeError(label + " is empty")
+    if str(solid.status()) != "Error.NoError":
+        raise RuntimeError(label + " failed with " + str(solid.status()))
+    if solid.volume() <= 0.0:
+        raise RuntimeError(label + " has non-positive volume")
+    return solid
+
+
+def add_all(parts, label):
+    solids = [part for part in parts if part is not None and not part.is_empty()]
+    if not solids:
+        raise RuntimeError(label + " has no input solids")
+    return check_solid(Manifold.batch_boolean(solids, OpType.Add), label)
+
+
+def subtract_all(base, cutters, label):
+    solids = [base] + [part for part in cutters if part is not None and not part.is_empty()]
+    return check_solid(Manifold.batch_boolean(solids, OpType.Subtract), label)
+
+
+def box_at(size, lower):
+    return Manifold.cube(tuple(float(value) for value in size), False).translate(
+        tuple(float(value) for value in lower)
+    )
+
+
+def extrude_xy(points, z0, z1, label):
+    section = cross_section(points, label)
+    solid = Manifold.extrude(section, z1 - z0).translate((0.0, 0.0, z0))
+    return check_solid(solid, label)
+
+
+def extrude_xz(points, y0, y1, label):
+    section = cross_section(points, label)
+    matrix = np.array(
+        (
+            (1.0, 0.0, 0.0, 0.0),
+            (0.0, 0.0, 1.0, y0),
+            (0.0, 1.0, 0.0, 0.0),
+        ),
+        dtype=float,
+    )
+    solid = Manifold.extrude(section, y1 - y0).transform(matrix)
+    return check_solid(solid, label)
+
+
+def hex_points_xy(across_flats):
+    circumradius = across_flats / math.sqrt(3.0)
+    return [
+        (
+            circumradius * math.cos(math.radians(30.0 + 60.0 * index)),
+            circumradius * math.sin(math.radians(30.0 + 60.0 * index)),
+        )
+        for index in range(6)
+    ]
+
+
+def teardrop_xz_points(cx, cz, radius, steps=16):
+    # The lower half of the in-use horizontal bore is a 45-degree pointed
+    # teardrop.  In the inverted print orientation that point becomes the
+    # self-supporting ceiling of the bore.  The upper half remains circular.
+    points = []
+    for index in range(steps + 1):
+        theta = math.pi * index / steps
+        points.append((cx + radius * math.cos(theta), cz + radius * math.sin(theta)))
+    points.append((cx, cz - radius))
+    return points
+
+
+def nut_hex_xz_points(cx, cz, across_flats):
+    circumradius = across_flats / math.sqrt(3.0)
+    return [
+        (
+            cx + circumradius * math.cos(math.radians(90.0 + 60.0 * index)),
+            cz + circumradius * math.sin(math.radians(90.0 + 60.0 * index)),
+        )
+        for index in range(6)
+    ]
+
+
+def mesh_from_manifold(solid, name):
+    solid = check_solid(solid, name)
+    mesh_data = solid.to_mesh()
+    vertices = np.asarray(mesh_data.vert_properties, dtype=np.float32)[:, :3]
+    faces = np.asarray(mesh_data.tri_verts, dtype=np.uint32)
+    if vertices.ndim != 2 or vertices.shape[1] != 3 or len(vertices) == 0:
+        raise RuntimeError(name + " produced invalid vertices")
+    if faces.ndim != 2 or faces.shape[1] != 3 or len(faces) == 0:
+        raise RuntimeError(name + " produced invalid triangles")
+    mesh = Mesh(name)
+    for face in faces:
+        a = tuple(float(value) for value in vertices[int(face[0])])
+        b = tuple(float(value) for value in vertices[int(face[1])])
+        c = tuple(float(value) for value in vertices[int(face[2])])
+        mesh.add_triangle(a, b, c)
+    if len(mesh.triangles) != len(faces):
+        raise RuntimeError(name + " produced degenerate triangles during STL indexing")
+    validation = mesh.validate()
+    if validation["problems"]:
+        raise RuntimeError(name + " failed validation: " + "; ".join(validation["problems"]))
+    return mesh
 
 
 def build_pencil_collet_mesh():
-    # Straight vertical hex socket, straight outer shank, and a flat positive
-    # shoulder at z=8.  There is no internal funnel or transition, so no
-    # steep internal overhang exists in any orientation.
-    angles = collet_angles()
-    mesh = Mesh("centerscribe_pencil_collet")
-    z_bottom = 0.0
-    z_shoulder = COLLET_SHANK_LENGTH
-    z_top = COLLET_HEIGHT
+    # A parallel split runs from the hex socket through the +x clamp face.  The
+    # rectangular upper boss is the split-ear clamp: an M3 screw passes along y
+    # through a printable clearance bore and into a hexagonal captive-nut pocket.
+    shank = Manifold.cylinder(
+        COLLET_SHANK_LENGTH + 0.2,
+        COLLET_SHANK_RADIUS,
+        COLLET_SHANK_RADIUS,
+        COLLET_SHANK_SEGMENTS,
+        False,
+    )
+    head = box_at(
+        (
+            COLLET_HEAD_XMAX - COLLET_HEAD_XMIN,
+            COLLET_HEAD_HALF_WIDTH_Y * 2.0,
+            COLLET_HEIGHT - COLLET_SHANK_LENGTH,
+        ),
+        (COLLET_HEAD_XMIN, -COLLET_HEAD_HALF_WIDTH_Y, COLLET_SHANK_LENGTH),
+    )
+    base = add_all([shank, head], "collet shank and clamp boss")
 
-    def outer_radius(z):
-        return COLLET_SHANK_RADIUS if z <= z_shoulder + 1.0e-9 else COLLET_HEAD_RADIUS
-
-    def point(z, theta, outer, radius_override=None):
-        if outer:
-            radius = radius_override if radius_override is not None else outer_radius(z)
-        else:
-            radius = hex_radius(theta, PENCIL_HEX_ACROSS_FLATS)
-        return (radius * math.cos(theta), radius * math.sin(theta), z)
-
-    def add_annular_end(z, upward):
-        direction = (0.0, 0.0, 1.0 if upward else -1.0)
-        for index in range(len(angles) - 1):
-            nxt = index + 1
-            o0 = point(z, angles[index], True)
-            o1 = point(z, angles[nxt], True)
-            i1 = point(z, angles[nxt], False)
-            i0 = point(z, angles[index], False)
-            mesh.add_oriented_quad([o0, o1, i1, i0], direction)
-
-    def add_outer_band(z0, z1, radius):
-        for index in range(len(angles) - 1):
-            nxt = index + 1
-            theta_mid = (angles[index] + angles[nxt]) * 0.5
-            radial = (math.cos(theta_mid), math.sin(theta_mid), 0.0)
-            mesh.add_oriented_quad(
-                [
-                    point(z0, angles[index], True, radius),
-                    point(z0, angles[nxt], True, radius),
-                    point(z1, angles[nxt], True, radius),
-                    point(z1, angles[index], True, radius),
-                ],
-                radial,
-            )
-
-    def add_inner_wall():
-        # Split the vertical socket wall at the shoulder z plane even though
-        # the cylinder is straight.  The slit-face mesh has a vertex there,
-        # and matching those vertices keeps the boundary edge graph paired.
-        for z0, z1 in ((z_bottom, z_shoulder), (z_shoulder, z_top)):
-            for index in range(len(angles) - 1):
-                nxt = index + 1
-                theta_mid = (angles[index] + angles[nxt]) * 0.5
-                radial = (math.cos(theta_mid), math.sin(theta_mid), 0.0)
-                mesh.add_oriented_quad(
-                    [
-                        point(z0, angles[index], False),
-                        point(z0, angles[nxt], False),
-                        point(z1, angles[nxt], False),
-                        point(z1, angles[index], False),
-                    ],
-                    (-radial[0], -radial[1], 0.0),
-                )
-
-    def add_shoulder():
-        # Flat downward-facing annular shoulder from shank radius to head
-        # radius at z=8.  This is the positive depth stop on the beam top.
-        for index in range(len(angles) - 1):
-            nxt = index + 1
-            r0a = point(z_shoulder, angles[index], True, COLLET_SHANK_RADIUS)
-            r0b = point(z_shoulder, angles[nxt], True, COLLET_SHANK_RADIUS)
-            r1b = point(z_shoulder, angles[nxt], True, COLLET_HEAD_RADIUS)
-            r1a = point(z_shoulder, angles[index], True, COLLET_HEAD_RADIUS)
-            mesh.add_oriented_quad([r0a, r0b, r1b, r1a], (0.0, 0.0, -1.0))
-
-    def add_slit_faces():
-        def add_oriented_triangle(a, b, c, outward_normal):
-            normal = vcross(vsub(b, a), vsub(c, a))
-            if vdot(normal, outward_normal) < 0.0:
-                mesh.add_triangle(a, c, b)
-            else:
-                mesh.add_triangle(a, b, c)
-
-        for boundary_index, is_start in ((0, True), (len(angles) - 1, False)):
-            theta = angles[boundary_index]
-            tangential = (-math.sin(theta), math.cos(theta), 0.0)
-            expected = (-tangential[0], -tangential[1], 0.0) if is_start else tangential
-
-            inner0 = point(z_bottom, theta, False)
-            inner1 = point(z_shoulder, theta, False)
-            inner2 = point(z_top, theta, False)
-            outer_low0 = point(z_bottom, theta, True, COLLET_SHANK_RADIUS)
-            outer_low1 = point(z_shoulder, theta, True, COLLET_SHANK_RADIUS)
-            outer_high1 = point(z_shoulder, theta, True, COLLET_HEAD_RADIUS)
-            outer_high2 = point(z_top, theta, True, COLLET_HEAD_RADIUS)
-
-            mesh.add_oriented_quad([outer_low0, inner0, inner1, outer_low1], expected)
-            # The upper part of the slit plane must include the collinear
-            # shoulder-radius vertex.  Splitting the bottom edge there lets
-            # one half pair with the lower slit wall and the other half pair
-            # with the horizontal shoulder surface.
-            add_oriented_triangle(inner2, inner1, outer_low1, expected)
-            add_oriented_triangle(inner2, outer_low1, outer_high1, expected)
-            add_oriented_triangle(inner2, outer_high1, outer_high2, expected)
-
-    add_annular_end(z_bottom, False)
-    add_annular_end(z_top, True)
-    add_outer_band(z_bottom, z_shoulder, COLLET_SHANK_RADIUS)
-    add_outer_band(z_shoulder, z_top, COLLET_HEAD_RADIUS)
-    add_inner_wall()
-    add_shoulder()
-    add_slit_faces()
-    return mesh
-
+    socket = extrude_xy(
+        hex_points_xy(PENCIL_HEX_ACROSS_FLATS),
+        -0.3,
+        COLLET_HEIGHT + 0.3,
+        "through hex pencil socket",
+    )
+    slit = box_at(
+        (
+            COLLET_HEAD_XMAX + 1.0,
+            COLLET_SLIT_WIDTH,
+            COLLET_HEIGHT + 0.6,
+        ),
+        (0.0, -COLLET_SLIT_HALF_WIDTH, -0.3),
+    )
+    screw_clearance = extrude_xz(
+        teardrop_xz_points(PINCH_SCREW_CENTER_X, PINCH_SCREW_CENTER_Z, M3_CLEARANCE_RADIUS),
+        -COLLET_HEAD_HALF_WIDTH_Y - 0.3,
+        NUT_POCKET_BACK_Y + 0.05,
+        "printable M3 pinch clearance bore",
+    )
+    nut_pocket = extrude_xz(
+        nut_hex_xz_points(PINCH_SCREW_CENTER_X, PINCH_SCREW_CENTER_Z, NUT_POCKET_ACROSS_FLATS),
+        NUT_POCKET_BACK_Y,
+        COLLET_HEAD_HALF_WIDTH_Y + 0.3,
+        "M3 captive hex nut pocket",
+    )
+    solid = subtract_all(
+        base,
+        [socket, slit, screw_clearance, nut_pocket],
+        "split pinch-clamp pencil collet",
+    )
+    return mesh_from_manifold(solid, "centerscribe_pencil_collet")
 
 def rounded_box(box):
     return {
@@ -826,7 +900,7 @@ def write_zero_support_3mf(meshes, path):
             "filename": "centerscribe_pencil_collet.stl",
             "object_name": "centerscribe_pencil_collet_inverted_zero_support",
             "transform": "rotate_x180",
-            "translation": (22.0, 64.0, 14.0),
+            "translation": (22.0, 65.5, 18.0),
         },
     ]
 
@@ -933,7 +1007,20 @@ def write_outputs(output_dir):
     overall_max = max(inner_max, outer_max)
     hex_corner_radius = PENCIL_HEX_ACROSS_FLATS / math.sqrt(3.0)
     min_collet_wall = COLLET_SHANK_RADIUS - hex_corner_radius
-    split_min_width = 2.0 * (PENCIL_HEX_ACROSS_FLATS * 0.5) * math.sin(math.radians(COLLET_SPLIT_ANGLE_DEGREES) * 0.5)
+    nut_pocket_circumradius = NUT_POCKET_ACROSS_FLATS / math.sqrt(3.0)
+    teardrop_floor_depth = M3_CLEARANCE_RADIUS
+    collet_wall_clearances = {
+        "shank_at_hex_corner": round(min_collet_wall, 6),
+        "pinch_bore_to_hex_socket_x": round(PINCH_SCREW_CENTER_X - M3_CLEARANCE_RADIUS - PENCIL_HEX_ACROSS_FLATS * 0.5, 6),
+        "pinch_bore_to_outer_x": round(COLLET_HEAD_XMAX - (PINCH_SCREW_CENTER_X + M3_CLEARANCE_RADIUS), 6),
+        "pinch_bore_below": round(PINCH_SCREW_CENTER_Z - teardrop_floor_depth - COLLET_SHANK_LENGTH, 6),
+        "pinch_bore_above": round(COLLET_HEIGHT - (PINCH_SCREW_CENTER_Z + M3_CLEARANCE_RADIUS), 6),
+        "nut_pocket_to_hex_socket_x": round(PINCH_SCREW_CENTER_X - NUT_POCKET_ACROSS_FLATS * 0.5 - PENCIL_HEX_ACROSS_FLATS * 0.5, 6),
+        "nut_pocket_to_outer_x": round(COLLET_HEAD_XMAX - (PINCH_SCREW_CENTER_X + NUT_POCKET_ACROSS_FLATS * 0.5), 6),
+        "nut_pocket_below": round(PINCH_SCREW_CENTER_Z - nut_pocket_circumradius - COLLET_SHANK_LENGTH, 6),
+        "nut_pocket_above": round(COLLET_HEIGHT - (PINCH_SCREW_CENTER_Z + nut_pocket_circumradius), 6),
+    }
+    minimum_collet_wall = min(collet_wall_clearances.values())
 
     dimensions = {
         "units": "mm",
@@ -1029,22 +1116,57 @@ def write_outputs(output_dir):
             "full_diameter_edge_contact_below_board_mm": 11.5,
         },
         "pencil_collet_design": {
-            "type": "split slip-fit hex collet with straight vertical socket",
+            "type": "split pinch-clamp hex collet with M3 screw and captive hex-nut pocket",
             "overall_height_mm": COLLET_HEIGHT,
             "lower_shank_diameter_mm": COLLET_SHANK_DIAMETER,
             "shank_length_mm": COLLET_SHANK_LENGTH,
             "body_bore_diameter_mm": CENTER_BORE_DIAMETER,
             "body_bore_radial_clearance_mm": COLLET_RADIAL_CLEARANCE,
-            "upper_head_diameter_mm": COLLET_HEAD_DIAMETER,
+            "clamp_boss_x_range_mm": [COLLET_HEAD_XMIN, COLLET_HEAD_XMAX],
+            "clamp_boss_y_range_mm": [-COLLET_HEAD_HALF_WIDTH_Y, COLLET_HEAD_HALF_WIDTH_Y],
+            "clamp_boss_z_range_mm": [COLLET_SHANK_LENGTH, COLLET_HEIGHT],
             "positive_shoulder_z_mm": COLLET_SHANK_LENGTH,
             "hex_socket_across_flats_mm": PENCIL_HEX_ACROSS_FLATS,
             "hex_socket_nominal_pencil_mm": NOMINAL_PENCIL_ACROSS_FLATS,
             "hex_socket_flat_clearance_mm": round((PENCIL_HEX_ACROSS_FLATS - NOMINAL_PENCIL_ACROSS_FLATS) * 0.5, 6),
             "hex_corner_radius_mm": round(hex_corner_radius, 6),
             "minimum_shank_wall_at_hex_corner_mm": round(min_collet_wall, 6),
-            "split_angle_degrees": COLLET_SPLIT_ANGLE_DEGREES,
-            "minimum_split_chord_width_at_socket_flat_mm": round(split_min_width, 6),
-            "internal_overhangs": "none; the hex socket wall is vertical through the full height",
+            "parallel_split": {
+                "orientation": "parallel x-z slot opening through the +x clamp face",
+                "width_mm": round(COLLET_SLIT_WIDTH, 6),
+                "half_width_mm": round(COLLET_SLIT_HALF_WIDTH, 6),
+                "closing_travel_mm": round(COLLET_SLIT_WIDTH, 6),
+                "note": "the slot is the intended void closed by the pinch screw; it is not a load-bearing wall",
+            },
+            "compression_mechanism": {
+                "type": "M3 pinch screw through split ears with a captive hex nut pocket",
+                "action": "tightening the screw draws the two ear regions toward one another and closes the parallel split around the pencil",
+                "required_hardware": "one M3 hex nut and one M3x16 mm screw; hardware is not part of the printed mesh and fit is unmeasured",
+                "minimum_screw_length_mm": M3_MINIMUM_SCREW_LENGTH,
+                "screw_axis": "y",
+                "screw_center_xz_mm": [PINCH_SCREW_CENTER_X, PINCH_SCREW_CENTER_Z],
+                "clearance_bore": {
+                    "nominal_circular_diameter_mm": round(M3_CLEARANCE_RADIUS * 2.0, 6),
+                    "radial_clearance_for_m3_mm": round(M3_CLEARANCE_RADIUS - 1.5, 6),
+                    "profile": "16-facet circular upper half with a 45-degree pointed teardrop floor in use orientation",
+                    "print_orientation_note": "the part is inverted for printing, so the pointed floor becomes the bore ceiling",
+                    "floor_apex_depth_below_center_mm": round(teardrop_floor_depth, 6),
+                    "center_xz_mm": [PINCH_SCREW_CENTER_X, PINCH_SCREW_CENTER_Z],
+                },
+                "captive_nut_pocket": {
+                    "standard_nut_across_flats_mm": M3_NUT_ACROSS_FLATS,
+                    "standard_nut_nominal_thickness_mm": M3_NUT_NOMINAL_THICKNESS,
+                    "pocket_across_flats_mm": NUT_POCKET_ACROSS_FLATS,
+                    "flat_clearance_per_side_mm": NUT_POCKET_FLAT_CLEARANCE,
+                    "depth_along_y_mm": NUT_POCKET_DEPTH,
+                    "back_y_mm": NUT_POCKET_BACK_Y,
+                    "opening": "positive-y outer clamp face",
+                    "retention_note": "the hex pocket resists nut rotation and the engaged screw captures the nut axially; the insertion mouth is intentionally open",
+                },
+            },
+            "wall_clearances_mm": collet_wall_clearances,
+            "minimum_load_bearing_wall_mm": round(minimum_collet_wall, 6),
+            "internal_overhangs": "no horizontal internal ceilings in the supplied inverted print orientation; validate the small horizontal bores in a slicer because no physical print exists yet",
         },
         "zero_support_plate": {
             "file": "cad/centerscribe_zero_support_plate.3mf",
@@ -1053,8 +1175,10 @@ def write_outputs(output_dir):
             "objects": plate_records,
         },
         "mesh_construction": {
+            "center_bore_facets": CENTER_BORE_FACETS,
             "large_hole_facets": LARGE_HOLE_FACETS,
             "small_offset_hole_facets": SMALL_HOLE_FACETS,
+            "collet_geometry_kernel": "manifold3d boolean geometry",
             "vertex_coordinate_quantization_mm": 0.000001,
             "stl_format": "binary little-endian float32",
             "note": "Circular bores are regular faceted polygons whose vertices lie on the stated radius.",
@@ -1074,12 +1198,12 @@ def write_outputs(output_dir):
                 "cad_stls": "use coordinates, not print orientation",
                 "centerscribe_body": "in the 3MF the beam is inverted so its broad top face is on the plate and the end lip points upward",
                 "centerscribe_guide_pins": "in the 3MF the flange faces are on the plate and the shafts point upward",
-                "centerscribe_pencil_collet": "in the 3MF the wide head face is on the plate and the shank points upward",
+                "centerscribe_pencil_collet": "in the 3MF the broad clamp-head face is on the plate and the shank points upward",
             },
             "estimated_print_time_minutes": {
                 "centerscribe_body": 110,
                 "centerscribe_guide_pins": 34,
-                "centerscribe_pencil_collet": 30,
+                "centerscribe_pencil_collet": 45,
             },
         },
         "files": {

@@ -257,13 +257,15 @@ class CenterScribeVerification(unittest.TestCase):
             self.assertTrue(path.is_file(), relative + " is missing")
             self.assertGreater(path.stat().st_size, 0, relative + " is empty")
 
-    def test_generator_is_pure_python_stdlib(self):
+    def test_generator_uses_only_documented_geometry_dependencies(self):
         source = (CAD / "generate_centerscribe.py").read_text(encoding="ascii")
-        imports = re.findall(r"^(?:from|import)\s+([a-zA-Z0-9_]+)", source, flags=re.MULTILINE)
-        allowed = {"argparse", "json", "math", "struct", "zipfile", "collections", "pathlib"}
+        imports = re.findall(r"^\s*(?:from|import)\s+([a-zA-Z0-9_]+)", source, flags=re.MULTILINE)
+        allowed = {"argparse", "json", "math", "struct", "zipfile", "collections", "pathlib", "numpy", "manifold3d"}
         self.assertTrue(imports, "generator has no imports")
+        self.assertIn("manifold3d", imports, "collet boolean kernel import is missing")
         self.assertTrue(set(imports).issubset(allowed), "unexpected imports: " + repr(sorted(set(imports) - allowed)))
-        self.assertNotRegex(source, r"^(?:import|from)\s+(?:subprocess|ctypes|socket|urllib|requests|numpy|trimesh|cadquery|openscad)\b")
+        self.assertNotRegex(source, r"^\s*(?:import|from)\s+(?:subprocess|ctypes|socket|urllib|requests|trimesh|cadquery|openscad)\b")
+        self.assertIn("manifold3d boolean geometry", DIMENSIONS["mesh_construction"]["collet_geometry_kernel"])
 
     def test_exact_binary_stl_byte_lengths(self):
         for filename, model in MODELS.items():
@@ -349,19 +351,22 @@ class CenterScribeVerification(unittest.TestCase):
         self.assertTrue(centering["capacity_is_continuous"])
         self.assertIn("not a measured accuracy claim", centering["capacity_note"])
 
-    def test_center_bore_is_exact_11_8_mm_faceted_circle(self):
+    def test_center_bore_is_exact_12_4_mm_faceted_circle(self):
         points = MODELS["centerscribe_body.stl"]["analysis"]["points"]
-        bore = circle_vertices(points, 0.0, 0.0, 5.9)
-        self.assertGreaterEqual(len(bore), 48)
+        bore = circle_vertices(points, 0.0, 0.0, 6.2)
+        self.assertGreaterEqual(len(bore), 96)
         min_x = min(point[0] for point in bore)
         max_x = max(point[0] for point in bore)
         min_y = min(point[1] for point in bore)
         max_y = max(point[1] for point in bore)
-        self.assertAlmostEqual(max_x - min_x, 11.8, delta=2.0e-5)
-        self.assertAlmostEqual(max_y - min_y, 11.8, delta=2.0e-5)
+        self.assertAlmostEqual(max_x - min_x, 12.4, delta=2.0e-5)
+        self.assertAlmostEqual(max_y - min_y, 12.4, delta=2.0e-5)
         self.assertAlmostEqual((min_x + max_x) * 0.5, 0.0, delta=2.0e-5)
         self.assertAlmostEqual((min_y + max_y) * 0.5, 0.0, delta=2.0e-5)
-        self.assertEqual(DIMENSIONS["body_design"]["center_bore"]["radial_clearance_mm"], 0.2)
+        center = DIMENSIONS["body_design"]["center_bore"]
+        self.assertEqual(center["diameter_mm"], 12.4)
+        self.assertEqual(center["collet_shank_diameter_mm"], 12.0)
+        self.assertEqual(center["radial_clearance_mm"], 0.2)
 
     def test_four_guide_bores_are_symmetric_inner_and_outer_pairs(self):
         points = MODELS["centerscribe_body.stl"]["analysis"]["points"]
@@ -422,52 +427,185 @@ class CenterScribeVerification(unittest.TestCase):
         self.assertEqual(pin["positive_shoulder"]["z_mm"], 8.0)
         self.assertEqual(pin["full_diameter_edge_contact_below_board_mm"], 11.5)
 
-    def test_collet_bbox_straight_hex_socket_and_vertical_walls(self):
+    def test_collet_bbox_rectangular_clamp_boss_and_straight_hex_socket(self):
         analysis = MODELS["centerscribe_pencil_collet.stl"]["analysis"]
         bbox = analysis["bbox"]
+        self.assertAlmostEqual(bbox["min"][0], -7.0, places=5)
+        self.assertAlmostEqual(bbox["max"][0], 13.2, places=5)
+        self.assertAlmostEqual(bbox["min"][1], -8.0, places=5)
+        self.assertAlmostEqual(bbox["max"][1], 8.0, places=5)
         self.assertAlmostEqual(bbox["min"][2], 0.0, places=5)
-        self.assertAlmostEqual(bbox["max"][2], 14.0, places=5)
+        self.assertAlmostEqual(bbox["max"][2], 18.0, places=5)
         points = analysis["points"]
 
+        circumradius = 7.4 / math.sqrt(3.0)
+        expected_corners = []
+        for index in range(6):
+            theta = math.radians(30.0 + 60.0 * index)
+            expected_corners.append((circumradius * math.cos(theta), circumradius * math.sin(theta)))
         xy_by_z = []
-        for z in (0.0, 8.0, 14.0):
+        for z in (0.0, 18.0):
             inner = [point for point in points if abs(point[2] - z) <= 3.0e-5 and math.hypot(point[0], point[1]) < 5.0]
-            self.assertGreaterEqual(len(inner), 80, "missing hex socket vertices at z=%g" % z)
-            radii = [math.hypot(point[0], point[1]) for point in inner]
-            self.assertAlmostEqual(min(radii), 3.7, delta=4.0e-5)
-            self.assertAlmostEqual(max(radii), 7.4 / math.sqrt(3.0), delta=4.0e-5)
+            self.assertGreaterEqual(len(inner), 8, "missing hex socket vertices at z=%g" % z)
+            for expected in expected_corners:
+                self.assertTrue(
+                    any(math.hypot(point[0] - expected[0], point[1] - expected[1]) <= 5.0e-5 for point in inner),
+                    "missing hex corner %r at z=%g" % (expected, z),
+                )
             xy_by_z.append({(round(point[0], 4), round(point[1], 4)) for point in inner})
-        self.assertEqual(xy_by_z[0], xy_by_z[1], "hex socket changes shape at the shoulder")
-        self.assertEqual(xy_by_z[0], xy_by_z[2], "hex socket is not straight through the collet")
+        self.assertEqual(xy_by_z[0], xy_by_z[1], "hex socket is not straight through the collet")
 
         shank_outer = [math.hypot(point[0], point[1]) for point in points if -1.0e-5 <= point[2] <= 8.0 + 1.0e-5]
-        self.assertTrue(any(abs(radius - 5.7) <= 4.0e-5 for radius in shank_outer), "missing 11.4 mm shank")
+        self.assertTrue(any(abs(radius - 6.0) <= 4.0e-5 for radius in shank_outer), "missing 12.0 mm shank")
 
-    def test_collet_positive_shoulder_wall_thickness_split_width_and_clearance(self):
+    def test_collet_positive_shoulder_wall_thickness_and_clearance(self):
         triangles = MODELS["centerscribe_pencil_collet.stl"]["parsed"]["triangles"]
-
-        def shoulder_radius(point):
-            radius = math.hypot(point[0], point[1])
-            return 5.65 <= radius <= 7.05
-
-        area, count = horizontal_shoulder_area(triangles, 8.0, shoulder_radius)
-        self.assertGreater(count, 40)
-        self.assertGreater(area, 45.0)
-
-        points = MODELS["centerscribe_pencil_collet.stl"]["analysis"]["points"]
-        top_inner = [point for point in points if abs(point[2] - 14.0) <= 3.0e-5 and math.hypot(point[0], point[1]) < 5.0]
-        angles = [math.degrees(math.atan2(point[1], point[0])) % 360.0 for point in top_inner]
-        near_zero = [angle for angle in angles if angle < 6.35 or angle > 353.65]
-        self.assertEqual(near_zero, [], "split collet should have an open angular gap around zero degrees")
+        shoulder_area = 0.0
+        shoulder_count = 0
+        for triangle in triangles:
+            vertices = triangle["vertices"]
+            if not all(abs(point[2] - 8.0) <= 4.0e-5 for point in vertices):
+                continue
+            normal_vector = cross(sub(vertices[1], vertices[0]), sub(vertices[2], vertices[0]))
+            if normal_vector[2] < 0.0:
+                shoulder_area += triangle_area(vertices)
+                shoulder_count += 1
+        self.assertGreater(shoulder_count, 20)
+        self.assertGreater(shoulder_area, 150.0)
 
         collet = DIMENSIONS["pencil_collet_design"]
         self.assertEqual(collet["body_bore_radial_clearance_mm"], 0.2)
-        self.assertGreaterEqual(collet["minimum_shank_wall_at_hex_corner_mm"], 1.2)
-        self.assertAlmostEqual(collet["minimum_shank_wall_at_hex_corner_mm"], 1.428, delta=0.001)
-        self.assertGreaterEqual(collet["minimum_split_chord_width_at_socket_flat_mm"], 0.8)
-        self.assertEqual(collet["internal_overhangs"], "none; the hex socket wall is vertical through the full height")
-        independent_width = 2.0 * 3.7 * math.sin(math.radians(collet["split_angle_degrees"]) * 0.5)
-        self.assertAlmostEqual(collet["minimum_split_chord_width_at_socket_flat_mm"], independent_width, places=5)
+        self.assertEqual(collet["minimum_load_bearing_wall_mm"], 1.5)
+        self.assertGreaterEqual(collet["minimum_shank_wall_at_hex_corner_mm"], 1.5)
+        self.assertAlmostEqual(collet["minimum_shank_wall_at_hex_corner_mm"], 1.727608, delta=0.000001)
+        for name, value in collet["wall_clearances_mm"].items():
+            self.assertGreaterEqual(value, 1.5, name + " is below 1.5 mm")
+        self.assertIn("no horizontal internal ceilings", collet["internal_overhangs"])
+
+    def test_collet_parallel_split_is_real_aligned_and_closable(self):
+        collet = DIMENSIONS["pencil_collet_design"]
+        split = collet["parallel_split"]
+        self.assertEqual(split["orientation"], "parallel x-z slot opening through the +x clamp face")
+        self.assertAlmostEqual(split["width_mm"], 1.045869, delta=0.000001)
+        self.assertGreaterEqual(split["closing_travel_mm"], 0.9)
+        self.assertLessEqual(split["closing_travel_mm"], 1.2)
+
+        points = MODELS["centerscribe_pencil_collet.stl"]["analysis"]["points"]
+        half_width = split["half_width_mm"]
+        for sign in (-1.0, 1.0):
+            plane_points = [
+                point
+                for point in points
+                if abs(point[1] - sign * half_width) <= 6.0e-5 and point[0] > 4.0
+            ]
+            self.assertGreaterEqual(len(plane_points), 12, "missing split boundary vertices")
+            self.assertAlmostEqual(min(point[0] for point in plane_points), 5.977168, delta=0.0001)
+            self.assertAlmostEqual(max(point[0] for point in plane_points), 13.2, delta=5.0e-5)
+            self.assertAlmostEqual(min(point[2] for point in plane_points), 0.0, delta=5.0e-5)
+            self.assertAlmostEqual(max(point[2] for point in plane_points), 18.0, delta=5.0e-5)
+
+    def test_m3_pinch_clearance_bore_geometry_and_walls(self):
+        points = MODELS["centerscribe_pencil_collet.stl"]["analysis"]["points"]
+        mouth = [
+            point
+            for point in points
+            if abs(point[1] + 8.0) <= 4.0e-5 and 6.5 <= point[0] <= 11.0 and 10.5 <= point[2] <= 15.2
+        ]
+        self.assertGreaterEqual(len(mouth), 18, "missing teardrop clearance bore mouth")
+        min_x = min(point[0] for point in mouth)
+        max_x = max(point[0] for point in mouth)
+        min_z = min(point[2] for point in mouth)
+        max_z = max(point[2] for point in mouth)
+        self.assertAlmostEqual(max_x - min_x, 3.4, delta=4.0e-5)
+        self.assertAlmostEqual((min_x + max_x) * 0.5, 8.8, delta=4.0e-5)
+        self.assertAlmostEqual(max_z, 14.7, delta=4.0e-5)
+        self.assertAlmostEqual(min_z, 11.3, delta=4.0e-5)
+        self.assertTrue(any(abs(point[0] - 8.8) <= 4.0e-5 and abs(point[2] - 11.3) <= 4.0e-5 for point in mouth), "missing 45-degree teardrop apex")
+
+        mechanism = DIMENSIONS["pencil_collet_design"]["compression_mechanism"]
+        bore = mechanism["clearance_bore"]
+        self.assertEqual(mechanism["screw_axis"], "y")
+        self.assertEqual(bore["nominal_circular_diameter_mm"], 3.4)
+        self.assertEqual(bore["radial_clearance_for_m3_mm"], 0.2)
+        self.assertEqual(bore["floor_apex_depth_below_center_mm"], 1.7)
+        walls = DIMENSIONS["pencil_collet_design"]["wall_clearances_mm"]
+        self.assertEqual(walls["pinch_bore_to_hex_socket_x"], 3.4)
+        self.assertEqual(walls["pinch_bore_to_outer_x"], 2.7)
+        self.assertGreaterEqual(walls["pinch_bore_below"], 1.5)
+        self.assertGreaterEqual(walls["pinch_bore_above"], 1.5)
+
+    def test_m3_captive_nut_pocket_geometry_depth_and_screw_length(self):
+        points = MODELS["centerscribe_pencil_collet.stl"]["analysis"]["points"]
+        for y_plane, minimum_count in ((8.0, 6), (5.1, 6)):
+            pocket = [
+                point
+                for point in points
+                if abs(point[1] - y_plane) <= 4.0e-5 and 5.4 <= point[0] <= 12.1 and 9.0 <= point[2] <= 17.0
+            ]
+            self.assertGreaterEqual(len(pocket), minimum_count, "missing nut pocket contour at y=%g" % y_plane)
+            min_x = min(point[0] for point in pocket)
+            max_x = max(point[0] for point in pocket)
+            min_z = min(point[2] for point in pocket)
+            max_z = max(point[2] for point in pocket)
+            self.assertAlmostEqual(max_x - min_x, 5.8, delta=4.0e-5)
+            self.assertAlmostEqual((min_x + max_x) * 0.5, 8.8, delta=4.0e-5)
+            self.assertAlmostEqual(min_z, 9.651368, delta=4.0e-5)
+            self.assertAlmostEqual(max_z, 16.348632, delta=4.0e-5)
+
+        pocket_data = DIMENSIONS["pencil_collet_design"]["compression_mechanism"]["captive_nut_pocket"]
+        self.assertEqual(pocket_data["standard_nut_across_flats_mm"], 5.5)
+        self.assertEqual(pocket_data["pocket_across_flats_mm"], 5.8)
+        self.assertEqual(pocket_data["flat_clearance_per_side_mm"], 0.15)
+        self.assertEqual(pocket_data["depth_along_y_mm"], 2.9)
+        self.assertEqual(pocket_data["back_y_mm"], 5.1)
+        screw_reach = pocket_data["back_y_mm"] - (-8.0) + pocket_data["standard_nut_nominal_thickness_mm"]
+        self.assertAlmostEqual(screw_reach, 15.5, places=6)
+        self.assertLessEqual(screw_reach, DIMENSIONS["pencil_collet_design"]["compression_mechanism"]["minimum_screw_length_mm"])
+        walls = DIMENSIONS["pencil_collet_design"]["wall_clearances_mm"]
+        self.assertEqual(walls["nut_pocket_to_outer_x"], 1.5)
+        self.assertEqual(walls["nut_pocket_to_hex_socket_x"], 2.2)
+        self.assertGreaterEqual(walls["nut_pocket_below"], 1.5)
+        self.assertGreaterEqual(walls["nut_pocket_above"], 1.5)
+
+    def test_print_orientation_has_no_horizontal_downfaces_above_bed(self):
+        _path, _names, root = load_3mf()
+        namespace = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+        items = root.findall(".//m:item", namespace)
+        transforms = {item.attrib["objectid"]: [float(value) for value in item.attrib.get("transform", "").split()] for item in items}
+        for obj in root.findall(".//m:object", namespace):
+            vertices_element = obj.find(".//m:vertices", namespace)
+            triangles_element = obj.find(".//m:triangles", namespace)
+            vertices = [
+                (
+                    float(vertex.attrib["x"]),
+                    float(vertex.attrib["y"]),
+                    float(vertex.attrib["z"]),
+                )
+                for vertex in vertices_element
+            ]
+            transform = transforms[obj.attrib["id"]]
+            tz = transform[11]
+            horizontal_area = 0.0
+            shallowest_angle = 90.0
+            for face in triangles_element:
+                triangle = []
+                for key in ("v1", "v2", "v3"):
+                    point = vertices[int(face.attrib[key])]
+                    triangle.append((point[0], point[1], point[2] + tz))
+                normal_vector = cross(sub(triangle[1], triangle[0]), sub(triangle[2], triangle[0]))
+                normal_length = length(normal_vector)
+                if normal_length <= 1.0e-9:
+                    continue
+                nz = normal_vector[2] / normal_length
+                if nz >= 0.0 or max(point[2] for point in triangle) <= 1.0e-5:
+                    continue
+                angle_above_horizontal = math.degrees(math.acos(min(1.0, abs(nz))))
+                shallowest_angle = min(shallowest_angle, angle_above_horizontal)
+                if angle_above_horizontal < 0.01:
+                    horizontal_area += normal_length * 0.5
+            self.assertEqual(horizontal_area, 0.0, obj.attrib["name"] + " has horizontal downfaces above the bed")
+            if obj.attrib["name"] == "centerscribe_pencil_collet_inverted_zero_support":
+                self.assertGreaterEqual(shallowest_angle, 29.999, "collet has an overhang shallower than the nut-pocket hex facets")
 
     def test_3mf_zip_xml_objects_triangle_counts_and_plate_z(self):
         path, names, root = load_3mf()
@@ -485,6 +623,7 @@ class CenterScribeVerification(unittest.TestCase):
             "centerscribe_pencil_collet.stl": "centerscribe_pencil_collet_inverted_zero_support",
         }
         seen_sources = set()
+        placed_boxes = []
         for obj in objects:
             name = obj.attrib["name"]
             matched = [source for source, object_name in expected_names.items() if object_name == name]
@@ -506,10 +645,31 @@ class CenterScribeVerification(unittest.TestCase):
             self.assertEqual(len(triangles), DIMENSIONS["files"][source]["triangle_count"], source)
             transform = transforms[obj.attrib["id"]]
             self.assertEqual(len(transform), 12)
+            tx = transform[9]
+            ty = transform[10]
             tz = transform[11]
             placed_zs = [point[2] + tz for point in vertices]
             self.assertGreaterEqual(min(placed_zs), -1.0e-6, name + " dips below the print plate")
             self.assertAlmostEqual(min(placed_zs), 0.0, places=5, msg=name + " does not touch the print plate")
+            box = (
+                min(point[0] + tx for point in vertices),
+                max(point[0] + tx for point in vertices),
+                min(point[1] + ty for point in vertices),
+                max(point[1] + ty for point in vertices),
+            )
+            self.assertGreaterEqual(box[0], 0.0, name + " leaves the plate at negative x")
+            self.assertGreaterEqual(box[2], 0.0, name + " leaves the plate at negative y")
+            self.assertLessEqual(box[1], 220.0, name + " leaves a 220 mm plate in x")
+            self.assertLessEqual(box[3], 220.0, name + " leaves a 220 mm plate in y")
+            placed_boxes.append((name, box))
+        for first_index, (first_name, first_box) in enumerate(placed_boxes):
+            for second_name, second_box in placed_boxes[first_index + 1:]:
+                overlap_x = min(first_box[1], second_box[1]) - max(first_box[0], second_box[0])
+                overlap_y = min(first_box[3], second_box[3]) - max(first_box[2], second_box[2])
+                self.assertFalse(
+                    overlap_x > 1.0e-6 and overlap_y > 1.0e-6,
+                    first_name + " overlaps " + second_name + " in plate XY",
+                )
         self.assertEqual(seen_sources, set(STL_FILES))
         self.assertEqual(path.stat().st_size, DIMENSIONS["files"][PLATE_FILE]["byte_length"])
 
