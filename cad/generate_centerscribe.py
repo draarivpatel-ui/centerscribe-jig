@@ -1,90 +1,132 @@
 #!/usr/bin/env python3
-"""Parametric STL generator for CenterScribe Pro.
+"""Parametric STL and 3MF generator for CenterScribe Pro.
 
 The generator uses only the Python standard library.  It writes three binary
-STL files and a dimensions.json file.  Meshes are validated for paired edges,
-consistent winding, positive signed volume, and non-degenerate triangles
-before any file is written.
+STL files, a zero-support print-plate 3MF, and dimensions.json.  Meshes are
+validated for paired edges, consistent winding, positive signed volume, and
+non-degenerate triangles before any file is written.
+
+STL coordinates are use coordinates: z=0 is the board-contact face of the
+beam, positive z is upward through the beam, and negative z protrudes below
+the board-contact face.  The 3MF rotates the parts into their print
+orientations and lays them out on one plate.
 """
 
 import argparse
 import json
 import math
 import struct
+import zipfile
 from collections import defaultdict
 from pathlib import Path
 
-# Body design, millimetres.  x is across the board, y is along the board,
-# and z is upward from the print bed.
+# Body design, millimetres.  x is along the rigid beam and across the board
+# when the beam is untwisted, y is along the beam width, and z is upward from
+# the board-contact face in use.
 BODY_THICKNESS = 8.0
-CENTER_BORE_DIAMETER = 7.4
-CENTER_BORE_RADIUS = CENTER_BORE_DIAMETER / 2.0
-GUIDE_BORE_DIAMETER = 6.5
-GUIDE_BORE_RADIUS = GUIDE_BORE_DIAMETER / 2.0
+PLATE_XMIN = -64.0
+PLATE_XMAX = 64.0
+PLATE_YMIN = -20.0
+PLATE_YMAX = 20.0
+LIP_XMIN = -68.0
+LIP_REFERENCE_X = -64.0
+LIP_YMIN = 0.0
+LIP_YMAX = 20.0
+LIP_ZMIN = -6.0
+LIP_CONTACT_LENGTH = LIP_YMAX - LIP_YMIN
+LIP_DEPTH = -LIP_ZMIN
+
+# The rigid twist-to-center beam has two symmetric pin spans.  The pins are
+# 6.0 mm diameter cylinders, so the transverse pin-center span must be the
+# stock width plus one pin diameter.
+INNER_PIN_X = 27.0
+OUTER_PIN_X = 50.0
+PIN_CENTER_Y = 0.0
+INNER_PIN_SPAN = INNER_PIN_X * 2.0
+OUTER_PIN_SPAN = OUTER_PIN_X * 2.0
 GUIDE_PIN_SHAFT_DIAMETER = 6.0
-GUIDE_PRINT_CLEARANCE = (GUIDE_BORE_DIAMETER - GUIDE_PIN_SHAFT_DIAMETER) * 0.5
-GUIDE_BORE_X = 45.0
-GUIDE_BORE_Y = 38.0
-HOLE_FACETS = 32
+GUIDE_PIN_SHAFT_RADIUS = GUIDE_PIN_SHAFT_DIAMETER / 2.0
+MAX_TWIST_DEGREES = 65.0
+GUIDE_BORE_DIAMETER = 6.4
+GUIDE_BORE_RADIUS = GUIDE_BORE_DIAMETER / 2.0
+GUIDE_RIB_CREST_DIAMETER = 6.5
+GUIDE_RIB_CREST_RADIUS = GUIDE_RIB_CREST_DIAMETER / 2.0
+GUIDE_SHAFT_RADIAL_CLEARANCE = round((GUIDE_BORE_DIAMETER - GUIDE_PIN_SHAFT_DIAMETER) * 0.5, 6)
+GUIDE_RIB_RADIAL_INTERFERENCE = round((GUIDE_RIB_CREST_DIAMETER - GUIDE_BORE_DIAMETER) * 0.5, 6)
+
+# The center collet is deliberately larger than the original prototype so a
+# straight hex socket can keep at least 1.20 mm of wall everywhere.
+CENTER_BORE_DIAMETER = 11.8
+CENTER_BORE_RADIUS = CENTER_BORE_DIAMETER / 2.0
+COLLET_SHANK_DIAMETER = 11.4
+COLLET_SHANK_RADIUS = COLLET_SHANK_DIAMETER / 2.0
+COLLET_RADIAL_CLEARANCE = round((CENTER_BORE_DIAMETER - COLLET_SHANK_DIAMETER) * 0.5, 6)
+COLLET_HEAD_DIAMETER = 14.0
+COLLET_HEAD_RADIUS = COLLET_HEAD_DIAMETER / 2.0
+COLLET_HEIGHT = 14.0
+COLLET_SHANK_LENGTH = BODY_THICKNESS
+PENCIL_HEX_ACROSS_FLATS = 7.4
+NOMINAL_PENCIL_ACROSS_FLATS = 7.0
+COLLET_SPLIT_ANGLE_DEGREES = 12.8
+
+# The four small offset holes are for a 2.0 mm lead or scribe point.  Their
+# centers are exactly 5, 10, 15, and 20 mm inside the fixed lip reference
+# face.  They are intentionally not full-size pencil bores: four full-size
+# bores spaced 5 mm apart cannot coexist with printable walls.
+OFFSET_HOLE_DIAMETER = 2.6
+OFFSET_HOLE_RADIUS = OFFSET_HOLE_DIAMETER / 2.0
+OFFSET_HOLE_Y = 10.0
+OFFSET_DISTANCES = [5.0, 10.0, 15.0, 20.0]
+OFFSET_HOLE_XS = [LIP_REFERENCE_X + value for value in OFFSET_DISTANCES]
+
+LARGE_HOLE_FACETS = 24
+SMALL_HOLE_FACETS = 8
+
+# Orthogonal union rectangles: (xmin, xmax, ymin, ymax).  The upper layer is
+# the rectangular beam plus the vertical end flange.  The lower layer is only
+# the downward edge-registration lip.
+UPPER_RECTS = [
+    (PLATE_XMIN, PLATE_XMAX, PLATE_YMIN, PLATE_YMAX),
+    (LIP_XMIN, LIP_REFERENCE_X, LIP_YMIN, LIP_YMAX),
+]
+LOWER_RECTS = [
+    (LIP_XMIN, LIP_REFERENCE_X, LIP_YMIN, LIP_YMAX),
+]
 
 CENTER_HOLE = {
     "name": "center_bore",
     "cx": 0.0,
     "cy": 0.0,
     "radius": CENTER_BORE_RADIUS,
-    "square_half": 5.5,
+    "square_half": 7.2,
+    "facets": LARGE_HOLE_FACETS,
 }
-GUIDE_HOLES = [
-    {
-        "name": "left_guide_bore",
-        "cx": -GUIDE_BORE_X,
-        "cy": GUIDE_BORE_Y,
-        "radius": GUIDE_BORE_RADIUS,
-        "square_half": 4.4,
-    },
-    {
-        "name": "right_guide_bore",
-        "cx": GUIDE_BORE_X,
-        "cy": GUIDE_BORE_Y,
-        "radius": GUIDE_BORE_RADIUS,
-        "square_half": 4.4,
-    },
-]
-BODY_HOLES = [CENTER_HOLE] + GUIDE_HOLES
-
-# Orthogonal union rectangles: (xmin, xmax, ymin, ymax).
-BODY_RECTS = [
-    (-18.0, 18.0, -20.0, 22.0),   # palm hub around the scribe bore
-    (-24.0, 24.0, -46.0, -28.0),  # front hand grip
-    (-12.0, 12.0, -34.0, 24.0),   # central spine
-    (-14.0, 14.0, 18.0, 44.0),    # rear spine / thumb rest
-    (14.0, 28.0, -38.0, -24.0),   # right spring root
-    (23.0, 28.0, -38.0, -8.0),    # right serpentine stem
-    (23.0, 46.0, -8.0, -3.0),     # right lower spring run
-    (41.0, 46.0, -8.0, 18.0),     # right outer spring riser
-    (24.0, 46.0, 18.0, 23.0),     # right return spring run
-    (24.0, 29.0, 18.0, 34.0),     # right inner spring riser
-    (24.0, 46.0, 29.0, 34.0),     # right upper spring run
-    (22.0, 52.0, 30.0, 46.0),     # right guide-pin pad
-    (-28.0, -14.0, -38.0, -24.0), # left spring root
-    (-28.0, -23.0, -38.0, -8.0),  # left serpentine stem
-    (-46.0, -23.0, -8.0, -3.0),   # left lower spring run
-    (-46.0, -41.0, -8.0, 18.0),   # left outer spring riser
-    (-46.0, -24.0, 18.0, 23.0),   # left return spring run
-    (-29.0, -24.0, 18.0, 34.0),   # left inner spring riser
-    (-46.0, -24.0, 29.0, 34.0),   # left upper spring run
-    (-52.0, -22.0, 30.0, 46.0),   # left guide-pin pad
-]
-
-# Mirrored step slots.  The reference end plane of each pair is exactly
-# offset millimetres from the x=0 scribe centerline.
-EDGE_OFFSETS = [5.0, 10.0, 15.0, 20.0]
-EDGE_STEP_BANDS = [
-    (5.0, -46.0, -43.0),
-    (10.0, -41.0, -38.0),
-    (15.0, -36.0, -33.0),
-    (20.0, -31.0, -28.0),
-]
+GUIDE_HOLES = []
+for pair_name, xpos in (("inner", INNER_PIN_X), ("outer", OUTER_PIN_X)):
+    for side, sign in (("left", -1.0), ("right", 1.0)):
+        GUIDE_HOLES.append(
+            {
+                "name": side + "_" + pair_name + "_guide_bore",
+                "cx": sign * xpos,
+                "cy": PIN_CENTER_Y,
+                "radius": GUIDE_BORE_RADIUS,
+                "square_half": 4.3,
+                "facets": LARGE_HOLE_FACETS,
+            }
+        )
+OFFSET_HOLES = []
+for index, xpos in enumerate(OFFSET_HOLE_XS):
+    OFFSET_HOLES.append(
+        {
+            "name": "offset_%d_mm_lead_hole" % int(OFFSET_DISTANCES[index]),
+            "cx": xpos,
+            "cy": OFFSET_HOLE_Y,
+            "radius": OFFSET_HOLE_RADIUS,
+            "square_half": 1.9,
+            "facets": SMALL_HOLE_FACETS,
+        }
+    )
+BODY_HOLES = [CENTER_HOLE] + GUIDE_HOLES + OFFSET_HOLES
 
 
 def vsub(a, b):
@@ -251,30 +293,16 @@ def inside_rect(x, y, rect):
     return rect[0] < x < rect[1] and rect[2] < y < rect[3]
 
 
-def edge_step_rects():
-    rects = []
-    for offset, y0, y1 in EDGE_STEP_BANDS:
-        rects.append((-32.0, -offset, y0, y1))
-        rects.append((offset, 32.0, y0, y1))
-    return rects
+def inside_any_rect(x, y, rects):
+    return any(inside_rect(x, y, rect) for rect in rects)
 
 
-def body_lower_solid(x, y):
-    return any(inside_rect(x, y, rect) for rect in BODY_RECTS)
-
-
-def body_solid(x, y):
-    """Upper-layer occupancy: base outline minus the stepped recesses."""
-    if any(inside_rect(x, y, rect) for rect in edge_step_rects()):
-        return False
-    return body_lower_solid(x, y)
-
-
-def radial_square_insertions(hole, segments):
+def radial_square_insertions(hole):
     """Return x and y coordinates needed on a square hole boundary."""
     cx = hole["cx"]
     cy = hole["cy"]
     half = hole["square_half"]
+    segments = hole["facets"]
     x_values = []
     y_values = []
     for index in range(segments):
@@ -284,10 +312,6 @@ def radial_square_insertions(hole, segments):
         scale = half / max(abs(c), abs(s))
         bx = cx + scale * c
         by = cy + scale * s
-        # Points on vertical sides contribute y divisions; points on
-        # horizontal sides contribute x divisions.  At a corner both are
-        # already present as the square boundary, so duplicate insertion is
-        # harmless after unique_sorted.
         if abs(c) >= abs(s) - 1.0e-12:
             y_values.append(by)
         if abs(s) >= abs(c) - 1.0e-12:
@@ -330,10 +354,10 @@ def perimeter_loop(xs, ys, x0, x1, y0, y1):
     return deduplicated
 
 
-def build_body_mesh():
+def body_grid_and_holes():
     x_values = []
     y_values = []
-    for rect in BODY_RECTS + edge_step_rects():
+    for rect in UPPER_RECTS:
         x_values.extend([rect[0], rect[1]])
         y_values.extend([rect[2], rect[3]])
     for hole in BODY_HOLES:
@@ -342,15 +366,12 @@ def build_body_mesh():
         half = hole["square_half"]
         x_values.extend([cx - half, cx + half])
         y_values.extend([cy - half, cy + half])
-        insert_x, insert_y = radial_square_insertions(hole, HOLE_FACETS)
+        insert_x, insert_y = radial_square_insertions(hole)
         x_values.extend(insert_x)
         y_values.extend(insert_y)
 
     xs = unique_sorted(x_values)
     ys = unique_sorted(y_values)
-    nx = len(xs) - 1
-    ny = len(ys) - 1
-
     hole_blocks = []
     hole_cell_set = set()
     for hole in BODY_HOLES:
@@ -372,152 +393,159 @@ def build_body_mesh():
                 hole_cell_set.add((ix, iy))
                 xm = (xs[ix] + xs[ix + 1]) * 0.5
                 ym = (ys[iy] + ys[iy + 1]) * 0.5
-                if not body_solid(xm, ym):
+                if not inside_any_rect(xm, ym, UPPER_RECTS):
                     raise RuntimeError(hole["name"] + " reinforcing square is not fully inside the body")
+    return xs, ys, hole_blocks, hole_cell_set
 
-    floor_z = 2.0
-    top_z = BODY_THICKNESS
+
+def add_circular_hole(mesh, xs, ys, block, z0, z1, emit_bottom, emit_top):
+    ix0, ix1, iy0, iy1, hole = block
+    cx = hole["cx"]
+    cy = hole["cy"]
+    radius = hole["radius"]
+    x0 = xs[ix0]
+    x1 = xs[ix1]
+    y0 = ys[iy0]
+    y1 = ys[iy1]
+    boundary = perimeter_loop(xs, ys, x0, x1, y0, y1)
+    circle = []
+    for px, py in boundary:
+        theta = math.atan2(py - cy, px - cx)
+        circle.append((cx + radius * math.cos(theta), cy + radius * math.sin(theta)))
+
+    count = len(boundary)
+    for index in range(count):
+        nxt = (index + 1) % count
+        b0 = boundary[index]
+        b1 = boundary[nxt]
+        c0 = circle[index]
+        c1 = circle[nxt]
+        if emit_top:
+            mesh.add_oriented_quad(
+                [(b0[0], b0[1], z1), (b1[0], b1[1], z1), (c1[0], c1[1], z1), (c0[0], c0[1], z1)],
+                (0.0, 0.0, 1.0),
+            )
+        if emit_bottom:
+            mesh.add_oriented_quad(
+                [(b0[0], b0[1], z0), (b1[0], b1[1], z0), (c1[0], c1[1], z0), (c0[0], c0[1], z0)],
+                (0.0, 0.0, -1.0),
+            )
+
+        midx = (c0[0] + c1[0]) * 0.5
+        midy = (c0[1] + c1[1]) * 0.5
+        inward = (cx - midx, cy - midy, 0.0)
+        mesh.add_oriented_quad(
+            [(c0[0], c0[1], z0), (c1[0], c1[1], z0), (c1[0], c1[1], z1), (c0[0], c0[1], z1)],
+            inward,
+        )
+
+
+def build_body_mesh():
+    xs, ys, hole_blocks, hole_cell_set = body_grid_and_holes()
+    nx = len(xs) - 1
+    ny = len(ys) - 1
     mesh = Mesh("centerscribe_body")
 
-    def in_hole_block(ix, iy):
-        return (ix, iy) in hole_cell_set
+    layers = [
+        {
+            "z0": LIP_ZMIN,
+            "z1": 0.0,
+            "rects": LOWER_RECTS,
+            "holes": False,
+        },
+        {
+            "z0": 0.0,
+            "z1": BODY_THICKNESS,
+            "rects": UPPER_RECTS,
+            "holes": True,
+        },
+    ]
 
     def cell_xy(ix, iy):
         return (xs[ix] + xs[ix + 1]) * 0.5, (ys[iy] + ys[iy + 1]) * 0.5
 
-    def lower_regular_solid(ix, iy):
-        if ix < 0 or iy < 0 or ix >= nx or iy >= ny or in_hole_block(ix, iy):
+    def in_hole_block(ix, iy):
+        return (ix, iy) in hole_cell_set
+
+    def regular_solid(layer_index, ix, iy):
+        if ix < 0 or iy < 0 or ix >= nx or iy >= ny:
+            return False
+        layer = layers[layer_index]
+        if layer["holes"] and in_hole_block(ix, iy):
             return False
         xm, ym = cell_xy(ix, iy)
-        return body_lower_solid(xm, ym)
+        return inside_any_rect(xm, ym, layer["rects"])
 
-    def upper_regular_solid(ix, iy):
-        if ix < 0 or iy < 0 or ix >= nx or iy >= ny or in_hole_block(ix, iy):
+    def connected_material(layer_index, ix, iy):
+        if ix < 0 or iy < 0 or ix >= nx or iy >= ny:
             return False
+        layer = layers[layer_index]
+        if layer["holes"] and in_hole_block(ix, iy):
+            return True
         xm, ym = cell_xy(ix, iy)
-        return body_solid(xm, ym)
+        return inside_any_rect(xm, ym, layer["rects"])
 
-    def add_layer(z0, z1, solid_fn, include_bottom, include_top_fn, include_hole_top):
-        def regular_solid(ix, iy):
-            if ix < 0 or iy < 0 or ix >= nx or iy >= ny or in_hole_block(ix, iy):
-                return False
-            xm, ym = cell_xy(ix, iy)
-            return solid_fn(xm, ym)
-
-        def connected_material(ix, iy):
-            if ix < 0 or iy < 0 or ix >= nx or iy >= ny:
-                return False
-            if in_hole_block(ix, iy):
-                return True
-            return regular_solid(ix, iy)
-
+    for layer_index, layer in enumerate(layers):
+        z0 = layer["z0"]
+        z1 = layer["z1"]
         for iy in range(ny):
             y0 = ys[iy]
             y1 = ys[iy + 1]
             for ix in range(nx):
-                if not regular_solid(ix, iy):
+                if not regular_solid(layer_index, ix, iy):
                     continue
                 x0 = xs[ix]
                 x1 = xs[ix + 1]
-                if include_top_fn(ix, iy):
+
+                above = layer_index + 1 < len(layers) and connected_material(layer_index + 1, ix, iy)
+                below = layer_index > 0 and connected_material(layer_index - 1, ix, iy)
+                if not above:
                     mesh.add_oriented_quad(
                         [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)],
                         (0.0, 0.0, 1.0),
                     )
-                if include_bottom:
+                if not below:
                     mesh.add_oriented_quad(
                         [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)],
                         (0.0, 0.0, -1.0),
                     )
 
-                if not connected_material(ix + 1, iy):
+                if not connected_material(layer_index, ix + 1, iy):
                     mesh.add_oriented_quad(
                         [(x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)],
                         (1.0, 0.0, 0.0),
                     )
-                if not connected_material(ix - 1, iy):
+                if not connected_material(layer_index, ix - 1, iy):
                     mesh.add_oriented_quad(
                         [(x0, y0, z0), (x0, y1, z0), (x0, y1, z1), (x0, y0, z1)],
                         (-1.0, 0.0, 0.0),
                     )
-                if not connected_material(ix, iy + 1):
+                if not connected_material(layer_index, ix, iy + 1):
                     mesh.add_oriented_quad(
                         [(x0, y1, z0), (x0, y1, z1), (x1, y1, z1), (x1, y1, z0)],
                         (0.0, 1.0, 0.0),
                     )
-                if not connected_material(ix, iy - 1):
+                if not connected_material(layer_index, ix, iy - 1):
                     mesh.add_oriented_quad(
                         [(x0, y0, z0), (x0, y0, z1), (x1, y0, z1), (x1, y0, z0)],
                         (0.0, -1.0, 0.0),
                     )
 
-        # Add horizontal annular end faces only when requested.  The vertical
-        # cylindrical wall is always part of this layer.  Perimeter points use
-        # every grid line on the reinforcing square, creating exact edge
-        # continuity with the rectangular mesh around the hole.
-        for ix0, ix1, iy0, iy1, hole in hole_blocks:
-            cx = hole["cx"]
-            cy = hole["cy"]
-            radius = hole["radius"]
-            x0 = xs[ix0]
-            x1 = xs[ix1]
-            y0 = ys[iy0]
-            y1 = ys[iy1]
-            perimeter = perimeter_loop(xs, ys, x0, x1, y0, y1)
-            boundary = [(px, py) for px, py in perimeter]
-            circle = []
-            for px, py in boundary:
-                theta = math.atan2(py - cy, px - cx)
-                circle.append((cx + radius * math.cos(theta), cy + radius * math.sin(theta)))
-
-            count = len(boundary)
-            for index in range(count):
-                nxt = (index + 1) % count
-                b0 = boundary[index]
-                b1 = boundary[nxt]
-                c0 = circle[index]
-                c1 = circle[nxt]
-                if include_hole_top:
-                    mesh.add_oriented_quad(
-                        [(b0[0], b0[1], z1), (b1[0], b1[1], z1), (c1[0], c1[1], z1), (c0[0], c0[1], z1)],
-                        (0.0, 0.0, 1.0),
-                    )
-                if include_bottom:
-                    mesh.add_oriented_quad(
-                        [(b0[0], b0[1], z0), (b1[0], b1[1], z0), (c1[0], c1[1], z0), (c0[0], c0[1], z0)],
-                        (0.0, 0.0, -1.0),
-                    )
-
-                midx = (c0[0] + c1[0]) * 0.5
-                midy = (c0[1] + c1[1]) * 0.5
-                inward = (cx - midx, cy - midy, 0.0)
-                mesh.add_oriented_quad(
-                    [(c0[0], c0[1], z0), (c1[0], c1[1], z0), (c1[0], c1[1], z1), (c0[0], c0[1], z1)],
-                    inward,
-                )
-
-    # The lower 2 mm is continuous beneath the stepped recesses.  Its top is
-    # emitted only where the upper layer is absent, which creates the visible
-    # pocket floors without duplicate internal faces.  The upper 6 mm carries
-    # the actual stepped notch walls and top surface.
-    add_layer(
-        0.0,
-        floor_z,
-        body_lower_solid,
-        True,
-        lambda ix, iy: not upper_regular_solid(ix, iy),
-        False,
-    )
-    add_layer(
-        floor_z,
-        top_z,
-        body_solid,
-        False,
-        lambda ix, iy: True,
-        True,
-    )
+        if layer["holes"]:
+            for block in hole_blocks:
+                ix0, ix1, iy0, iy1, _hole = block
+                any_above = False
+                any_below = False
+                for ix in range(ix0, ix1):
+                    for iy in range(iy0, iy1):
+                        if layer_index + 1 < len(layers) and connected_material(layer_index + 1, ix, iy):
+                            any_above = True
+                        if layer_index > 0 and connected_material(layer_index - 1, ix, iy):
+                            any_below = True
+                add_circular_hole(mesh, xs, ys, block, z0, z1, not any_below, not any_above)
 
     return mesh
+
 
 def profile_point(profile, index, segment, segments):
     radius, z = profile[index]
@@ -570,38 +598,38 @@ def shifted_copy(mesh, source, dx):
 
 
 def build_single_guide_pin():
-    # Radius-height profile.  The three small crests are annular thread-style
-    # grip ribs.  The unribbed shaft is 6.0 mm in diameter.
+    # Use coordinates.  The positive flange shoulder is the flat annular
+    # surface at z=8, exactly on the top face of the 8 mm beam.  The shaft
+    # passes through the beam and the full-diameter contact cylinder extends
+    # 11.5 mm below the board-contact face before the lead-in taper.
     profile = [
-        (0.0, 0.0),
-        (4.8, 0.0),
-        (4.8, 1.6),
-        (3.9, 2.1),
-        (3.0, 2.7),
-        (3.0, 3.25),
-        (3.25, 3.55),
-        (3.0, 3.85),
-        (3.0, 4.65),
-        (3.25, 4.95),
-        (3.0, 5.25),
-        (3.0, 6.05),
-        (3.25, 6.35),
-        (3.0, 6.65),
-        (3.0, 11.7),
-        (2.55, 12.2),
-        (1.65, 12.75),
-        (0.0, 13.2),
+        (0.0, -13.0),
+        (1.2, -12.8),
+        (2.4, -12.2),
+        (3.0, -11.5),
+        (3.0, 3.2),
+        (GUIDE_RIB_CREST_RADIUS, 3.45),
+        (GUIDE_RIB_CREST_RADIUS, 4.05),
+        (3.0, 4.3),
+        (3.0, 5.2),
+        (GUIDE_RIB_CREST_RADIUS, 5.45),
+        (GUIDE_RIB_CREST_RADIUS, 6.05),
+        (3.0, 6.3),
+        (3.0, 8.0),
+        (4.8, 8.0),
+        (4.8, 11.0),
+        (0.0, 11.0),
     ]
     mesh = Mesh("guide_pin_single")
-    add_revolved_profile(mesh, profile, 32)
+    add_revolved_profile(mesh, profile, 40)
     return mesh
 
 
 def build_guide_pins_mesh():
     single = build_single_guide_pin()
     mesh = Mesh("centerscribe_guide_pins")
-    shifted_copy(mesh, single, -8.0)
-    shifted_copy(mesh, single, 8.0)
+    shifted_copy(mesh, single, -10.0)
+    shifted_copy(mesh, single, 10.0)
     return mesh
 
 
@@ -611,106 +639,138 @@ def hex_radius(theta, across_flats):
     return apothem / math.cos(sector)
 
 
-def collet_inner_radius(theta, level):
-    kind = level[2]
-    if kind[0] == "round":
-        return kind[1]
-    if kind[0] == "hex":
-        return hex_radius(theta, kind[1])
-    raise RuntimeError("unknown collet inner profile kind")
-
-
-def build_pencil_collet_mesh():
-    # z, outer radius, inner profile.  The lower shank is a 7.2 mm diameter
-    # cylinder for the 7.4 mm body bore.  The upper socket is hexagonal with
-    # 7.2 mm across flats for a nominal 7.0 mm pencil, while the lower 2.2 mm
-    # round channel accepts a 2.0 mm lead holder.
-    levels = [
-        (0.0, 3.6, ("round", 1.1)),
-        (8.0, 3.6, ("round", 1.1)),
-        (9.5, 4.7, ("hex", 7.2)),
-        (17.0, 5.0, ("hex", 7.2)),
-    ]
-    angle_count = 73
-    slit_angle = math.radians(9.0)
+def collet_angles():
+    angle_count = 97
+    slit_angle = math.radians(COLLET_SPLIT_ANGLE_DEGREES)
     half_gap = slit_angle * 0.5
     angles = [half_gap + (2.0 * math.pi - slit_angle) * index / (angle_count - 1) for index in range(angle_count)]
-    # Include every hex midpoint and vertex angle so the hex socket flats are
-    # represented exactly rather than being approximated by rotated chords.
     critical_angles = []
     for step in range(12):
         theta = math.radians(30.0 * step)
         if theta <= half_gap + 1.0e-9 or theta >= 2.0 * math.pi - half_gap - 1.0e-9:
             continue
         critical_angles.append(theta)
+
     def near_critical(theta):
-        return any(abs(theta - critical) < math.radians(1.0) for critical in critical_angles)
+        return any(abs(theta - critical) < math.radians(0.8) for critical in critical_angles)
+
     angles = [theta for theta in angles if not near_critical(theta)] + critical_angles
     angles.sort()
+    return angles
 
+
+def build_pencil_collet_mesh():
+    # Straight vertical hex socket, straight outer shank, and a flat positive
+    # shoulder at z=8.  There is no internal funnel or transition, so no
+    # steep internal overhang exists in any orientation.
+    angles = collet_angles()
     mesh = Mesh("centerscribe_pencil_collet")
+    z_bottom = 0.0
+    z_shoulder = COLLET_SHANK_LENGTH
+    z_top = COLLET_HEIGHT
 
-    def point(level, theta, outer):
-        z, outer_radius, _kind = level
-        radius = outer_radius if outer else collet_inner_radius(theta, level)
+    def outer_radius(z):
+        return COLLET_SHANK_RADIUS if z <= z_shoulder + 1.0e-9 else COLLET_HEAD_RADIUS
+
+    def point(z, theta, outer, radius_override=None):
+        if outer:
+            radius = radius_override if radius_override is not None else outer_radius(z)
+        else:
+            radius = hex_radius(theta, PENCIL_HEX_ACROSS_FLATS)
         return (radius * math.cos(theta), radius * math.sin(theta), z)
 
-    # End faces of the C-shaped annulus.
-    for level_index, upward in ((0, False), (len(levels) - 1, True)):
-        level = levels[level_index]
-        z_direction = (0.0, 0.0, 1.0 if upward else -1.0)
+    def add_annular_end(z, upward):
+        direction = (0.0, 0.0, 1.0 if upward else -1.0)
         for index in range(len(angles) - 1):
             nxt = index + 1
-            o0 = point(level, angles[index], True)
-            o1 = point(level, angles[nxt], True)
-            i1 = point(level, angles[nxt], False)
-            i0 = point(level, angles[index], False)
-            mesh.add_oriented_quad([o0, o1, i1, i0], z_direction)
+            o0 = point(z, angles[index], True)
+            o1 = point(z, angles[nxt], True)
+            i1 = point(z, angles[nxt], False)
+            i0 = point(z, angles[index], False)
+            mesh.add_oriented_quad([o0, o1, i1, i0], direction)
 
-    # Outer and inner walls for every z band.
-    for level_index in range(len(levels) - 1):
-        lower = levels[level_index]
-        upper = levels[level_index + 1]
+    def add_outer_band(z0, z1, radius):
         for index in range(len(angles) - 1):
             nxt = index + 1
             theta_mid = (angles[index] + angles[nxt]) * 0.5
             radial = (math.cos(theta_mid), math.sin(theta_mid), 0.0)
             mesh.add_oriented_quad(
                 [
-                    point(lower, angles[index], True),
-                    point(lower, angles[nxt], True),
-                    point(upper, angles[nxt], True),
-                    point(upper, angles[index], True),
+                    point(z0, angles[index], True, radius),
+                    point(z0, angles[nxt], True, radius),
+                    point(z1, angles[nxt], True, radius),
+                    point(z1, angles[index], True, radius),
                 ],
                 radial,
             )
-            mesh.add_oriented_quad(
-                [
-                    point(lower, angles[index], False),
-                    point(lower, angles[nxt], False),
-                    point(upper, angles[nxt], False),
-                    point(upper, angles[index], False),
-                ],
-                (-radial[0], -radial[1], 0.0),
-            )
 
-        # The two radial slit planes close the C-shaped section.
-        for is_start in (True, False):
-            theta = angles[0] if is_start else angles[-1]
+    def add_inner_wall():
+        # Split the vertical socket wall at the shoulder z plane even though
+        # the cylinder is straight.  The slit-face mesh has a vertex there,
+        # and matching those vertices keeps the boundary edge graph paired.
+        for z0, z1 in ((z_bottom, z_shoulder), (z_shoulder, z_top)):
+            for index in range(len(angles) - 1):
+                nxt = index + 1
+                theta_mid = (angles[index] + angles[nxt]) * 0.5
+                radial = (math.cos(theta_mid), math.sin(theta_mid), 0.0)
+                mesh.add_oriented_quad(
+                    [
+                        point(z0, angles[index], False),
+                        point(z0, angles[nxt], False),
+                        point(z1, angles[nxt], False),
+                        point(z1, angles[index], False),
+                    ],
+                    (-radial[0], -radial[1], 0.0),
+                )
+
+    def add_shoulder():
+        # Flat downward-facing annular shoulder from shank radius to head
+        # radius at z=8.  This is the positive depth stop on the beam top.
+        for index in range(len(angles) - 1):
+            nxt = index + 1
+            r0a = point(z_shoulder, angles[index], True, COLLET_SHANK_RADIUS)
+            r0b = point(z_shoulder, angles[nxt], True, COLLET_SHANK_RADIUS)
+            r1b = point(z_shoulder, angles[nxt], True, COLLET_HEAD_RADIUS)
+            r1a = point(z_shoulder, angles[index], True, COLLET_HEAD_RADIUS)
+            mesh.add_oriented_quad([r0a, r0b, r1b, r1a], (0.0, 0.0, -1.0))
+
+    def add_slit_faces():
+        def add_oriented_triangle(a, b, c, outward_normal):
+            normal = vcross(vsub(b, a), vsub(c, a))
+            if vdot(normal, outward_normal) < 0.0:
+                mesh.add_triangle(a, c, b)
+            else:
+                mesh.add_triangle(a, b, c)
+
+        for boundary_index, is_start in ((0, True), (len(angles) - 1, False)):
+            theta = angles[boundary_index]
             tangential = (-math.sin(theta), math.cos(theta), 0.0)
-            expected = (tangential[0], tangential[1], 0.0)
-            if is_start:
-                expected = (-expected[0], -expected[1], 0.0)
-            mesh.add_oriented_quad(
-                [
-                    point(lower, theta, True),
-                    point(lower, theta, False),
-                    point(upper, theta, False),
-                    point(upper, theta, True),
-                ],
-                expected,
-            )
+            expected = (-tangential[0], -tangential[1], 0.0) if is_start else tangential
 
+            inner0 = point(z_bottom, theta, False)
+            inner1 = point(z_shoulder, theta, False)
+            inner2 = point(z_top, theta, False)
+            outer_low0 = point(z_bottom, theta, True, COLLET_SHANK_RADIUS)
+            outer_low1 = point(z_shoulder, theta, True, COLLET_SHANK_RADIUS)
+            outer_high1 = point(z_shoulder, theta, True, COLLET_HEAD_RADIUS)
+            outer_high2 = point(z_top, theta, True, COLLET_HEAD_RADIUS)
+
+            mesh.add_oriented_quad([outer_low0, inner0, inner1, outer_low1], expected)
+            # The upper part of the slit plane must include the collinear
+            # shoulder-radius vertex.  Splitting the bottom edge there lets
+            # one half pair with the lower slit wall and the other half pair
+            # with the horizontal shoulder surface.
+            add_oriented_triangle(inner2, inner1, outer_low1, expected)
+            add_oriented_triangle(inner2, outer_low1, outer_high1, expected)
+            add_oriented_triangle(inner2, outer_high1, outer_high2, expected)
+
+    add_annular_end(z_bottom, False)
+    add_annular_end(z_top, True)
+    add_outer_band(z_bottom, z_shoulder, COLLET_SHANK_RADIUS)
+    add_outer_band(z_shoulder, z_top, COLLET_HEAD_RADIUS)
+    add_inner_wall()
+    add_shoulder()
+    add_slit_faces()
     return mesh
 
 
@@ -732,6 +792,126 @@ def mesh_record(mesh, byte_length):
     }
 
 
+def rotate_x180(point):
+    return (point[0], -point[1], -point[2])
+
+
+def transformed_vertices(mesh, transform):
+    if transform == "rotate_x180":
+        return [rotate_x180(point) for point in mesh.vertices]
+    raise RuntimeError("unknown transform " + transform)
+
+
+def xml_number(value):
+    return ("%.6f" % clean_float(value)).rstrip("0").rstrip(".")
+
+
+def write_zero_support_3mf(meshes, path):
+    # The STL use orientation is inverted for printing.  Rotation by 180 deg
+    # about x has determinant +1, so winding remains outward and positive.
+    object_specs = [
+        {
+            "filename": "centerscribe_body.stl",
+            "object_name": "centerscribe_body_inverted_zero_support",
+            "transform": "rotate_x180",
+            "translation": (75.0, 35.0, 8.0),
+        },
+        {
+            "filename": "centerscribe_guide_pins.stl",
+            "object_name": "centerscribe_guide_pins_inverted_zero_support",
+            "transform": "rotate_x180",
+            "translation": (22.0, 8.0, 11.0),
+        },
+        {
+            "filename": "centerscribe_pencil_collet.stl",
+            "object_name": "centerscribe_pencil_collet_inverted_zero_support",
+            "transform": "rotate_x180",
+            "translation": (22.0, 64.0, 14.0),
+        },
+    ]
+
+    object_xml = []
+    build_xml = []
+    records = []
+    for object_id, spec in enumerate(object_specs, 1):
+        mesh = meshes[spec["filename"]]
+        vertices = transformed_vertices(mesh, spec["transform"])
+        tx, ty, tz = spec["translation"]
+        min_x = min(point[0] for point in vertices) + tx
+        max_x = max(point[0] for point in vertices) + tx
+        min_y = min(point[1] for point in vertices) + ty
+        max_y = max(point[1] for point in vertices) + ty
+        min_z = min(point[2] for point in vertices) + tz
+        max_z = max(point[2] for point in vertices) + tz
+        if min_z < -1.0e-6:
+            raise RuntimeError(spec["object_name"] + " is below the print plate")
+        records.append(
+            {
+                "object": spec["object_name"],
+                "source_stl": spec["filename"],
+                "orientation": "inverted from use orientation, flat broad face on plate",
+                "translation_mm": [tx, ty, tz],
+                "placed_bounding_box_mm": {
+                    "min": [round(min_x, 3), round(min_y, 3), round(min_z, 3)],
+                    "max": [round(max_x, 3), round(max_y, 3), round(max_z, 3)],
+                },
+            }
+        )
+
+        parts = ['<object id="%d" type="model" name="%s"><mesh><vertices>' % (object_id, spec["object_name"])]
+        for point in vertices:
+            parts.append(
+                '<vertex x="%s" y="%s" z="%s"/>'
+                % (xml_number(point[0]), xml_number(point[1]), xml_number(point[2]))
+            )
+        parts.append("</vertices><triangles>")
+        for ia, ib, ic in mesh.triangles:
+            parts.append('<triangle v1="%d" v2="%d" v3="%d"/>' % (ia, ib, ic))
+        parts.append("</triangles></mesh></object>")
+        object_xml.append("".join(parts))
+        build_xml.append(
+            '<item objectid="%d" transform="1 0 0 0 1 0 0 0 1 %s %s %s"/>'
+            % (object_id, xml_number(tx), xml_number(ty), xml_number(tz))
+        )
+
+    model_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+        '<metadata name="Title">CenterScribe Pro zero-support plate</metadata>'
+        '<metadata name="Designer">CenterScribe Pro parametric prototype</metadata>'
+        '<metadata name="Description">Print-orientation plate. Geometry is validated, but the prototype has not been physically printed.</metadata>'
+        "<resources>"
+        + "".join(object_xml)
+        + "</resources><build>"
+        + "".join(build_xml)
+        + "</build></model>"
+    )
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Types xmlns="http://schemas.microsoft.com/3dmanufacturing/content/2013/02">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="model" ContentType="application/vnd.microsoft.3dmanufacturing.3dmodel+xml"/>'
+        "</Types>"
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+        "</Relationships>"
+    )
+    with zipfile.ZipFile(str(path), "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", content_types)
+        archive.writestr("_rels/.rels", rels)
+        archive.writestr("3D/3dmodel.model", model_xml)
+    return records
+
+
+def capacity_mm(span):
+    widest = span - GUIDE_PIN_SHAFT_DIAMETER
+    narrowest = span * math.cos(math.radians(MAX_TWIST_DEGREES)) - GUIDE_PIN_SHAFT_DIAMETER
+    return narrowest, widest
+
+
 def write_outputs(output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
     meshes = {
@@ -746,103 +926,169 @@ def write_outputs(output_dir):
             raise RuntimeError(filename + " failed validation: " + "; ".join(validation["problems"]))
         byte_lengths[filename] = write_binary_stl(mesh, output_dir / filename)
 
+    plate_records = write_zero_support_3mf(meshes, output_dir / "centerscribe_zero_support_plate.3mf")
+    inner_min, inner_max = capacity_mm(INNER_PIN_SPAN)
+    outer_min, outer_max = capacity_mm(OUTER_PIN_SPAN)
+    overall_min = min(inner_min, outer_min)
+    overall_max = max(inner_max, outer_max)
+    hex_corner_radius = PENCIL_HEX_ACROSS_FLATS / math.sqrt(3.0)
+    min_collet_wall = COLLET_SHANK_RADIUS - hex_corner_radius
+    split_min_width = 2.0 * (PENCIL_HEX_ACROSS_FLATS * 0.5) * math.sin(math.radians(COLLET_SPLIT_ANGLE_DEGREES) * 0.5)
+
     dimensions = {
         "units": "mm",
         "generator": "cad/generate_centerscribe.py",
-        "coordinate_system": "x is across the board with x=0 on the scribe centerline, y follows board length, z=0 is the flat print-bed face",
-        "design_status": "parametric prototype; test-fit printed parts before relying on them for layout work",
-        "body_design": {
-            "board_width_capacity_mm": [12.0, 90.0],
-            "thickness_mm": BODY_THICKNESS,
-            "overall_plan_mm": [104.0, 92.0],
-            "centerline": "x=0",
-            "dual_flex_leg": {
-                "serpentine_path_centerline_length_mm": 121.5,
-                "unconstrained_spring_length_mm": 107.5,
-                "beam_width_mm": 5.0,
-                "inner_gap_mm": 5.0,
-                "pin_pad_plan_mm": [30.0, 16.0],
+        "coordinate_system": "STL use coordinates: x follows the rigid beam, y follows beam width, z=0 is the board-contact face, positive z passes up through the beam, negative z protrudes below the board-contact face",
+        "design_status": "unprinted parametric prototype; geometry is validated, but slicing, printing, measurement, and physical test-fit evidence are still required",
+        "centering_system": {
+            "type": "rigid symmetric two-pin twist-to-center beam",
+            "flex_members": "none",
+            "center_rule": "the scribe center is exactly midway between the two symmetric pin centers in the beam coordinate system",
+            "pin_contact_model": "vertical 6.0 mm diameter cylindrical pins contact vertical board edges; pin-center transverse span equals stock width plus one pin diameter",
+            "maximum_documented_twist_degrees": MAX_TWIST_DEGREES,
+            "pin_pairs": {
+                "inner": {
+                    "hole_centers_x_mm": [-INNER_PIN_X, INNER_PIN_X],
+                    "center_span_mm": INNER_PIN_SPAN,
+                    "geometric_width_range_mm": [round(inner_min, 3), round(inner_max, 3)],
+                    "recommended_use": "narrow stock up to 48 mm",
+                },
+                "outer": {
+                    "hole_centers_x_mm": [-OUTER_PIN_X, OUTER_PIN_X],
+                    "center_span_mm": OUTER_PIN_SPAN,
+                    "geometric_width_range_mm": [round(outer_min, 3), round(outer_max, 3)],
+                    "recommended_use": "wide stock above 48 mm",
+                },
             },
+            "theoretical_geometric_capacity_mm": [round(overall_min, 3), round(overall_max, 3)],
+            "capacity_is_continuous": inner_max >= outer_min,
+            "capacity_note": "computed from fixed pin spans, 6.0 mm pin diameter, and a documented 65 degree maximum twist; not a measured accuracy claim",
+        },
+        "body_design": {
+            "type": "rigid rectangular beam with a downward end lip",
+            "thickness_mm": BODY_THICKNESS,
+            "main_plate_plan_mm": [PLATE_XMAX - PLATE_XMIN, PLATE_YMAX - PLATE_YMIN],
+            "overall_plan_including_lip_mm": [PLATE_XMAX - LIP_XMIN, PLATE_YMAX - PLATE_YMIN],
+            "overall_height_including_lip_mm": BODY_THICKNESS + LIP_DEPTH,
+            "centerline": "beam x=0 and pin midpoint",
             "center_bore": {
                 "diameter_mm": CENTER_BORE_DIAMETER,
                 "radius_mm": CENTER_BORE_RADIUS,
                 "center_xy_mm": [0.0, 0.0],
-                "pencil_nominal_mm": 7.0,
-                "radial_clearance_mm": 0.2,
-                "diametral_clearance_mm": 0.4,
-                "collet_shank_diameter_mm": 7.2,
-                "collet_shank_diametral_clearance_mm": 0.2,
+                "collet_shank_diameter_mm": COLLET_SHANK_DIAMETER,
+                "radial_clearance_mm": COLLET_RADIAL_CLEARANCE,
+                "diametral_clearance_mm": round(COLLET_RADIAL_CLEARANCE * 2.0, 6),
+                "clearance_note": "0.2 mm nominal radial slip clearance; measure printed parts and deburr before use",
             },
             "guide_bores": {
                 "diameter_mm": GUIDE_BORE_DIAMETER,
                 "radius_mm": GUIDE_BORE_RADIUS,
-                "centers_xy_mm": [[-GUIDE_BORE_X, GUIDE_BORE_Y], [GUIDE_BORE_X, GUIDE_BORE_Y]],
+                "centers_xy_mm": [[-INNER_PIN_X, 0.0], [INNER_PIN_X, 0.0], [-OUTER_PIN_X, 0.0], [OUTER_PIN_X, 0.0]],
                 "nominal_pin_shaft_diameter_mm": GUIDE_PIN_SHAFT_DIAMETER,
-                "radial_print_clearance_mm": GUIDE_PRINT_CLEARANCE,
-                "diametral_print_clearance_mm": GUIDE_PRINT_CLEARANCE * 2.0,
+                "radial_print_clearance_mm": GUIDE_SHAFT_RADIAL_CLEARANCE,
+                "diametral_print_clearance_mm": round(GUIDE_SHAFT_RADIAL_CLEARANCE * 2.0, 6),
             },
-            "edge_offset_steps": {
-                "offsets_mm": EDGE_OFFSETS,
-                "reference_planes_x_mm": [-20.0, -15.0, -10.0, -5.0, 5.0, 10.0, 15.0, 20.0],
-                "bands_y_mm": [[y0, y1] for _offset, y0, y1 in EDGE_STEP_BANDS],
-                "slot_height_along_y_mm": 3.0,
-                "recess_depth_from_top_mm": 6.0,
-                "continuous_floor_under_recess_mm": 2.0,
-                "note": "Each mirrored slot end plane is exactly the stated distance from x=0.",
+            "edge_offset_lip": {
+                "type": "integrated downward end lip, not a recessed pocket",
+                "reference_plane_x_mm": LIP_REFERENCE_X,
+                "material_x_range_mm": [LIP_XMIN, LIP_REFERENCE_X],
+                "contact_y_range_mm": [LIP_YMIN, LIP_YMAX],
+                "contact_length_along_y_mm": LIP_CONTACT_LENGTH,
+                "downward_depth_below_board_face_mm": LIP_DEPTH,
+                "vertical_contact_z_range_mm": [LIP_ZMIN, 0.0],
+                "contact_area_mm2": LIP_CONTACT_LENGTH * LIP_DEPTH,
+                "use_note": "during centering, twist so the lip end trails outside the stock; the lip is for edge-offset mode",
+            },
+            "edge_offset_holes": {
+                "diameter_mm": OFFSET_HOLE_DIAMETER,
+                "nominal_lead_or_scriber_mm": 2.0,
+                "radial_clearance_mm": round((OFFSET_HOLE_DIAMETER - 2.0) * 0.5, 6),
+                "row_y_mm": OFFSET_HOLE_Y,
+                "offsets_from_lip_mm": OFFSET_DISTANCES,
+                "centers_xy_mm": [[xpos, OFFSET_HOLE_Y] for xpos in OFFSET_HOLE_XS],
+                "note": "small lead or scribe holes are used because full-size pencil bores spaced 5 mm apart cannot have printable walls",
             },
         },
         "guide_pin_design": {
             "count_in_stl": 2,
-            "print_spacing_x_mm": 16.0,
-            "overall_height_mm": 13.2,
-            "head_diameter_mm": 9.6,
+            "print_spacing_center_x_mm": 20.0,
+            "overall_height_mm": 24.0,
+            "flange_diameter_mm": 9.6,
+            "positive_shoulder": {
+                "z_mm": BODY_THICKNESS,
+                "inner_diameter_mm": GUIDE_PIN_SHAFT_DIAMETER,
+                "outer_diameter_mm": 9.6,
+                "note": "flat annular flange shoulder seats on the beam top and controls protrusion depth",
+            },
             "unribbed_shaft_diameter_mm": GUIDE_PIN_SHAFT_DIAMETER,
-            "rib_crest_diameter_mm": GUIDE_BORE_DIAMETER,
-            "rib_style": "three shallow annular press ribs, not a helical machine thread",
-            "clearance_interpretation": "6.5 mm bore minus 6.0 mm shaft = 0.25 mm radial print clearance",
+            "shaft_radial_clearance_mm": GUIDE_SHAFT_RADIAL_CLEARANCE,
+            "rib_crest_diameter_mm": GUIDE_RIB_CREST_DIAMETER,
+            "rib_count": 2,
+            "rib_nominal_radial_interference_mm": GUIDE_RIB_RADIAL_INTERFERENCE,
+            "rib_style": "two shallow annular light-interference retention ribs; flange seating does not depend on them",
+            "full_diameter_edge_contact_below_board_mm": 11.5,
         },
         "pencil_collet_design": {
-            "overall_height_mm": 17.0,
-            "lower_shank_diameter_mm": 7.2,
-            "upper_head_diameter_mm": 10.0,
-            "hex_socket_across_flats_mm": 7.2,
-            "hex_socket_nominal_pencil_mm": 7.0,
-            "lead_channel_diameter_mm": 2.2,
-            "lead_nominal_diameter_mm": 2.0,
-            "split_angle_degrees": 9.0,
-            "split_chord_width_at_outer_head_mm": round(2.0 * 5.0 * math.sin(math.radians(9.0) / 2.0), 3),
+            "type": "split slip-fit hex collet with straight vertical socket",
+            "overall_height_mm": COLLET_HEIGHT,
+            "lower_shank_diameter_mm": COLLET_SHANK_DIAMETER,
+            "shank_length_mm": COLLET_SHANK_LENGTH,
+            "body_bore_diameter_mm": CENTER_BORE_DIAMETER,
+            "body_bore_radial_clearance_mm": COLLET_RADIAL_CLEARANCE,
+            "upper_head_diameter_mm": COLLET_HEAD_DIAMETER,
+            "positive_shoulder_z_mm": COLLET_SHANK_LENGTH,
+            "hex_socket_across_flats_mm": PENCIL_HEX_ACROSS_FLATS,
+            "hex_socket_nominal_pencil_mm": NOMINAL_PENCIL_ACROSS_FLATS,
+            "hex_socket_flat_clearance_mm": round((PENCIL_HEX_ACROSS_FLATS - NOMINAL_PENCIL_ACROSS_FLATS) * 0.5, 6),
+            "hex_corner_radius_mm": round(hex_corner_radius, 6),
+            "minimum_shank_wall_at_hex_corner_mm": round(min_collet_wall, 6),
+            "split_angle_degrees": COLLET_SPLIT_ANGLE_DEGREES,
+            "minimum_split_chord_width_at_socket_flat_mm": round(split_min_width, 6),
+            "internal_overhangs": "none; the hex socket wall is vertical through the full height",
+        },
+        "zero_support_plate": {
+            "file": "cad/centerscribe_zero_support_plate.3mf",
+            "format": "3MF core, millimeter units, compressed zip",
+            "validation_scope": "parts are oriented with broad flat faces on z=0 and checked for nonnegative print z; geometric support-free orientation, not a sliced or printed result",
+            "objects": plate_records,
         },
         "mesh_construction": {
-            "hole_facets_minimum": HOLE_FACETS,
+            "large_hole_facets": LARGE_HOLE_FACETS,
+            "small_offset_hole_facets": SMALL_HOLE_FACETS,
             "vertex_coordinate_quantization_mm": 0.000001,
             "stl_format": "binary little-endian float32",
             "note": "Circular bores are regular faceted polygons whose vertices lie on the stated radius.",
         },
         "print_settings": {
             "layer_height_mm": 0.2,
-            "supports": "none",
-            "body_material": "PETG preferred, PLA acceptable",
-            "pin_material": "PETG preferred for springy press ribs",
+            "supports": "none required in the supplied 3MF orientations; validate in a slicer before printing",
+            "body_material": "PETG preferred, PLA acceptable for first fit check",
+            "pin_material": "PETG preferred",
             "collet_material": "PETG or nylon-like flexible filament",
             "body_perimeters": 4,
             "body_infill_percent": 35,
             "pin_infill_percent": 60,
-            "collet_perimeters": 3,
+            "collet_perimeters": 4,
             "collet_infill_percent": 30,
             "orientation": {
-                "centerscribe_body": "large flat face on build plate, stepped slots vertical",
-                "centerscribe_guide_pins": "flange face on build plate, pins upright as a spaced pair",
-                "centerscribe_pencil_collet": "small shank end on build plate, socket upward",
+                "cad_stls": "use coordinates, not print orientation",
+                "centerscribe_body": "in the 3MF the beam is inverted so its broad top face is on the plate and the end lip points upward",
+                "centerscribe_guide_pins": "in the 3MF the flange faces are on the plate and the shafts point upward",
+                "centerscribe_pencil_collet": "in the 3MF the wide head face is on the plate and the shank points upward",
             },
             "estimated_print_time_minutes": {
-                "centerscribe_body": 95,
-                "centerscribe_guide_pins": 28,
-                "centerscribe_pencil_collet": 24,
+                "centerscribe_body": 110,
+                "centerscribe_guide_pins": 34,
+                "centerscribe_pencil_collet": 30,
             },
         },
         "files": {
             filename: mesh_record(mesh, byte_lengths[filename]) for filename, mesh in meshes.items()
         },
+    }
+    dimensions["files"]["centerscribe_zero_support_plate.3mf"] = {
+        "byte_length": (output_dir / "centerscribe_zero_support_plate.3mf").stat().st_size,
+        "object_count": len(plate_records),
     }
 
     with open(str(output_dir / "dimensions.json"), "w", encoding="ascii", newline="\n") as handle:
@@ -853,17 +1099,20 @@ def write_outputs(output_dir):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate CenterScribe Pro STL files")
+    parser = argparse.ArgumentParser(description="Generate CenterScribe Pro STL files and print plate")
     parser.add_argument("--out", default=str(Path(__file__).resolve().parent), help="output directory")
     args = parser.parse_args()
     output_dir = Path(args.out).resolve()
     dimensions = write_outputs(output_dir)
     for filename in sorted(dimensions["files"]):
         record = dimensions["files"][filename]
-        print(
-            "%s: %d triangles, %d vertices, %d bytes"
-            % (filename, record["triangle_count"], record["vertex_count"], record["byte_length"])
-        )
+        if "triangle_count" in record:
+            print(
+                "%s: %d triangles, %d vertices, %d bytes"
+                % (filename, record["triangle_count"], record["vertex_count"], record["byte_length"])
+            )
+        else:
+            print("%s: %d bytes" % (filename, record["byte_length"]))
     print("dimensions.json written")
 
 
