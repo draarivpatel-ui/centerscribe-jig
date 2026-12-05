@@ -6,7 +6,7 @@ CenterScribe Pro is a rigid two-pin twist-to-center marking jig with an integrat
 
 - `cad/centerscribe_body.stl` - rigid beam with downward end lip, center bore, four guide bores, and four offset lead holes, 4388 triangles
 - `cad/centerscribe_guide_pins.stl` - spaced pair of shouldered guide pins, 2240 triangles
-- `cad/centerscribe_pencil_collet.stl` - split pinch-clamp hex collet with an M3 screw clearance bore and captive hex-nut pocket, 584 triangles
+- `cad/centerscribe_pencil_collet.stl` - split pinch-clamp hex collet with an M3 screw clearance bore and captive hex-nut pocket, 580 triangles
 - `cad/centerscribe_zero_support_plate.3mf` - three-object print-orientation plate candidate
 - `cad/generate_centerscribe.py` - parametric generator using deterministic custom meshing plus manifold3d boolean geometry for the collet
 - `cad/dimensions.json` - dimensions, tolerances, hardware data, mesh statistics, plate layout, and print settings
@@ -44,7 +44,7 @@ The center collet is no longer only a split slip-fit sleeve. It has a parallel 1
 
 The nut pocket is open on the outer clamp face so the nut can be inserted. Its hex shape resists nut rotation, and the engaged screw captures the nut axially. The nominal screw path requires 15.5 mm to pass through a 2.4 mm thick nut, so an M3x16 mm screw is the nominal minimum. Hardware is not part of the printed mesh. Screw length, nut fit, clamping force, and pencil slip resistance are unmeasured and must be checked on a real print.
 
-The M3 clearance bore uses a compensated 24-facet circular arc spanning 270 degrees, closed by two 45 degree tangent facets into a pointed floor in use coordinates. The collet is inverted for printing, so that pointed floor becomes the bore ceiling. The polygon is compensated so its chord flats preserve the 3.4 mm nominal clearance circle after binary STL serialization; its widest faceted extent is 3.4265 mm. The hex nut pocket has 30 degree sloped roof and floor facets because a regular hexagon cannot have 45 degree roof facets. Those facets extend only 2.9 mm along the screw axis. The verification scan finds zero horizontal down-facing area above the plate, but this is still only a geometric zero-support candidate until a real slicer preview and print are checked.
+The M3 clearance bore uses a compensated 24-facet circular arc spanning 270 degrees, closed by two steep 48.3 degree facets into a pointed floor in use coordinates. The collet is inverted for printing, so that pointed floor becomes the bore ceiling. The polygon is compensated so its chord flats preserve the 3.4 mm nominal clearance circle after binary STL serialization; its widest faceted extent is 3.4265 mm. The nut pocket keeps upper hex flats for anti-rotation while its lower pointed floor is steepened to 47 degrees, so the inverted print orientation has zero strict over-45-degree downward area in the verification scan. This is still only a geometric zero-support candidate until a real slicer preview and print are checked.
 
 ## Fits and printable features
 
@@ -63,7 +63,7 @@ The M3 clearance bore uses a compensated 24-facet circular arc spanning 270 degr
 | Guide pin rib nominal radial interference | 0.05 mm |
 | Guide pin positive shoulder | flat annular seat at z = 8 mm |
 | Guide pin full-diameter contact below board face | 11.5 mm |
-| Collet height | 18.0 mm |
+| Collet height | 20.0 mm |
 | Collet clamp boss plan | 20.2 x 16.0 mm |
 | Collet hex socket | 7.4 mm across flats |
 | Nominal hex pencil size | 7.0 mm across flats |
@@ -90,7 +90,7 @@ The collet has a straight vertical hex socket through the full part height. The 
 - Supports. The supplied 3MF is arranged as a zero-support orientation candidate. Open it in a slicer and inspect the actual sliced preview before printing, especially the horizontal M3 bore and nut pocket.
 - Fit work. Lightly deburr bore rims, test-fit one pin and the collet on scrap, and measure printed features with calipers before use. Do not force the M3 nut into a shrunken pocket; measure and correct the print honestly.
 
-The STL files use work coordinates rather than print orientation. In those coordinates z = 0 is the board-contact face, positive z passes upward through the beam, and negative z protrudes below the board-contact face. The 3MF rotates the parts so broad flat faces are on the plate.
+The STL files are already in print orientation with zmin exactly zero on broad planar faces. Use-coordinate dimensions remain documented in `cad/dimensions.json`: z = 0 is the board-contact face, positive z passes upward through the beam, and negative z protrudes below the board-contact face. The 3MF uses the same print-oriented meshes.
 
 ## Use sequence
 

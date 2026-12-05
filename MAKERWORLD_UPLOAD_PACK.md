@@ -10,7 +10,7 @@ This is a draft upload pack only. Unprinted parametric prototype. Replace every 
 
 ## Student voice prompts
 
-Aariv must rewrite these in his own words before posting. They are prompts, not paste-ready personal statements.
+The student must rewrite these in their own words before posting. They are prompts, not paste-ready personal statements.
 
 - What workshop measuring problem motivated the jig?
 - Why did the design move away from flexible legs and toward a rigid symmetric two-pin beam?
@@ -121,7 +121,7 @@ Do not paste these until the printed part has been measured and the wording is s
 
 ## License decision placeholder
 
-[CHOOSE LICENSE BEFORE UPLOAD]
+MIT, matching the root `LICENSE` file, unless the student chooses a different license before upload.
 
 ## Do not include
 

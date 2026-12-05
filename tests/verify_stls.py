@@ -168,11 +168,40 @@ def analyze_stl(parsed):
     }
 
 
+USE_COORDINATE_TOP_Z = {
+    "centerscribe_body.stl": 8.0,
+    "centerscribe_guide_pins.stl": 11.0,
+    "centerscribe_pencil_collet.stl": 20.0,
+}
+
+
+def print_triangle_to_use(triangle, use_top_z):
+    vertices = [
+        (point[0], -point[1], use_top_z - point[2])
+        for point in triangle["vertices"]
+    ]
+    normal = triangle["normal"]
+    return {
+        "normal": (normal[0], -normal[1], -normal[2]),
+        "vertices": vertices,
+        "attribute": triangle["attribute"],
+    }
+
+
 def load_all():
     result = {}
     for filename in STL_FILES:
         parsed = parse_binary_stl(CAD / filename)
-        result[filename] = {"parsed": parsed, "analysis": analyze_stl(parsed)}
+        # The committed STL is print-oriented.  Functional geometry checks use
+        # the inverse x-axis rotation so they still measure the documented use
+        # coordinate system; print orientation is checked separately below.
+        use_top_z = USE_COORDINATE_TOP_Z[filename]
+        use_parsed = dict(parsed)
+        use_parsed["triangles"] = [
+            print_triangle_to_use(triangle, use_top_z)
+            for triangle in parsed["triangles"]
+        ]
+        result[filename] = {"parsed": use_parsed, "analysis": analyze_stl(use_parsed)}
     return result
 
 
@@ -359,13 +388,13 @@ def triangle_plane_intersection_xz(vertices, y_plane):
 
 def m3_bore_cross_section(triangles, y_plane):
     boundary = []
-    center_x = 8.8
-    center_z = 13.0
+    center_x = 8.2
+    center_z = 14.5
     for triangle in triangles:
         vertices = triangle["vertices"]
         xs = [point[0] for point in vertices]
         zs = [point[2] for point in vertices]
-        if max(xs) < 6.8 or min(xs) > 10.8 or max(zs) < 10.2 or min(zs) > 14.95:
+        if max(xs) < 5.4 or min(xs) > 11.0 or max(zs) < 11.5 or min(zs) > 17.0:
             continue
         normal_vector = cross(sub(vertices[1], vertices[0]), sub(vertices[2], vertices[0]))
         normal_length = length(normal_vector)
@@ -388,7 +417,7 @@ def measure_m3_bore_cross_sections(triangles):
     for y_plane in (-8.0, -7.5, -4.0, -0.6, 0.6, 2.0, 4.0, 5.0):
         boundary = m3_bore_cross_section(triangles, y_plane)
         radius, center, ordered = maximum_inscribed_circle_xz(boundary)
-        nominal_radius = point_loop_minimum_distance_xz((8.8, 13.0), ordered)
+        nominal_radius = point_loop_minimum_distance_xz((8.2, 14.5), ordered)
         measurements.append(
             {
                 "y": y_plane,
@@ -396,7 +425,7 @@ def measure_m3_bore_cross_sections(triangles):
                 "radius": radius,
                 "diameter": radius * 2.0,
                 "center": center,
-                "nominal_inside": point_in_convex_loop_xz((8.8, 13.0), ordered),
+                "nominal_inside": point_in_convex_loop_xz((8.2, 14.5), ordered),
                 "nominal_radius": nominal_radius,
                 "nominal_diameter": nominal_radius * 2.0,
                 "area": abs(signed_area_xz(ordered)),
@@ -414,7 +443,7 @@ def m3_bore_wall_triangles(triangles):
         zs = [point[2] for point in vertices]
         if max(ys) > 5.1001:
             continue
-        if max(xs) < 6.8 or min(xs) > 10.8 or max(zs) < 10.2 or min(zs) > 14.95:
+        if max(xs) < 5.4 or min(xs) > 11.0 or max(zs) < 11.5 or min(zs) > 17.0:
             continue
         normal_vector = cross(sub(vertices[1], vertices[0]), sub(vertices[2], vertices[0]))
         normal_length = length(normal_vector)
@@ -427,8 +456,8 @@ def m3_bore_wall_triangles(triangles):
 def projected_m3_bore_contour(triangles):
     walls = m3_bore_wall_triangles(triangles)
     contour = []
-    center_x = 8.8
-    center_z = 13.0
+    center_x = 8.2
+    center_z = 14.5
     for triangle in walls:
         for vertex in triangle["vertices"]:
             point = (vertex[0], vertex[2])
@@ -494,9 +523,9 @@ def measure_m3_bore_wall_continuity(triangles):
         "radius": radius,
         "diameter": radius * 2.0,
         "center": center,
-        "nominal_inside": point_in_convex_loop_xz((8.8, 13.0), ordered),
-        "nominal_radius": point_loop_minimum_distance_xz((8.8, 13.0), ordered),
-        "nominal_diameter": point_loop_minimum_distance_xz((8.8, 13.0), ordered) * 2.0,
+        "nominal_inside": point_in_convex_loop_xz((8.2, 14.5), ordered),
+        "nominal_radius": point_loop_minimum_distance_xz((8.2, 14.5), ordered),
+        "nominal_diameter": point_loop_minimum_distance_xz((8.2, 14.5), ordered) * 2.0,
         "coverage": coverage,
         "unmapped": unmapped,
     }
@@ -517,6 +546,7 @@ def load_3mf():
 class CenterScribeVerification(unittest.TestCase):
     def test_required_files_exist_and_are_nonempty(self):
         required = [
+            "LICENSE",
             "cad/generate_centerscribe.py",
             "cad/render_centerscribe_hero.py",
             "cad/dimensions.json",
@@ -712,7 +742,7 @@ class CenterScribeVerification(unittest.TestCase):
         self.assertAlmostEqual(bbox["min"][1], -8.0, places=5)
         self.assertAlmostEqual(bbox["max"][1], 8.0, places=5)
         self.assertAlmostEqual(bbox["min"][2], 0.0, places=5)
-        self.assertAlmostEqual(bbox["max"][2], 18.0, places=5)
+        self.assertAlmostEqual(bbox["max"][2], 20.0, places=5)
         points = analysis["points"]
 
         circumradius = 7.4 / math.sqrt(3.0)
@@ -721,7 +751,7 @@ class CenterScribeVerification(unittest.TestCase):
             theta = math.radians(30.0 + 60.0 * index)
             expected_corners.append((circumradius * math.cos(theta), circumradius * math.sin(theta)))
         xy_by_z = []
-        for z in (0.0, 18.0):
+        for z in (0.0, 20.0):
             inner = [point for point in points if abs(point[2] - z) <= 3.0e-5 and math.hypot(point[0], point[1]) < 5.0]
             self.assertGreaterEqual(len(inner), 8, "missing hex socket vertices at z=%g" % z)
             for expected in expected_corners:
@@ -752,12 +782,12 @@ class CenterScribeVerification(unittest.TestCase):
 
         collet = DIMENSIONS["pencil_collet_design"]
         self.assertEqual(collet["body_bore_radial_clearance_mm"], 0.2)
-        self.assertEqual(collet["minimum_load_bearing_wall_mm"], 1.5)
+        self.assertEqual(collet["minimum_load_bearing_wall_mm"], 1.6)
         self.assertGreaterEqual(collet["minimum_shank_wall_at_hex_corner_mm"], 1.5)
         self.assertAlmostEqual(collet["minimum_shank_wall_at_hex_corner_mm"], 1.727608, delta=0.000001)
         for name, value in collet["wall_clearances_mm"].items():
             self.assertGreaterEqual(value, 1.5, name + " is below 1.5 mm")
-        self.assertIn("no horizontal internal ceilings", collet["internal_overhangs"])
+        self.assertIn("no strict over-45-degree downward area", collet["internal_overhangs"])
 
     def test_collet_parallel_split_is_real_aligned_and_closable(self):
         collet = DIMENSIONS["pencil_collet_design"]
@@ -779,14 +809,14 @@ class CenterScribeVerification(unittest.TestCase):
             self.assertAlmostEqual(min(point[0] for point in plane_points), 5.977168, delta=0.0001)
             self.assertAlmostEqual(max(point[0] for point in plane_points), 13.2, delta=5.0e-5)
             self.assertAlmostEqual(min(point[2] for point in plane_points), 0.0, delta=5.0e-5)
-            self.assertAlmostEqual(max(point[2] for point in plane_points), 18.0, delta=5.0e-5)
+            self.assertAlmostEqual(max(point[2] for point in plane_points), 20.0, delta=5.0e-5)
 
     def test_m3_pinch_clearance_bore_geometry_and_walls(self):
         points = MODELS["centerscribe_pencil_collet.stl"]["analysis"]["points"]
         mouth = [
             point
             for point in points
-            if abs(point[1] + 8.0) <= 4.0e-5 and 6.5 <= point[0] <= 11.0 and 10.5 <= point[2] <= 15.2
+            if abs(point[1] + 8.0) <= 4.0e-5 and 5.4 <= point[0] <= 11.0 and 11.5 <= point[2] <= 17.0
         ]
         self.assertEqual(len(mouth), 26, "missing compensated teardrop clearance bore mouth vertices")
         min_x = min(point[0] for point in mouth)
@@ -794,10 +824,10 @@ class CenterScribeVerification(unittest.TestCase):
         min_z = min(point[2] for point in mouth)
         max_z = max(point[2] for point in mouth)
         self.assertAlmostEqual(max_x - min_x, 3.4265, delta=4.0e-5)
-        self.assertAlmostEqual((min_x + max_x) * 0.5, 8.8, delta=4.0e-5)
-        self.assertAlmostEqual(max_z, 14.71325, delta=4.0e-5)
-        self.assertAlmostEqual(min_z, 10.577099, delta=4.0e-5)
-        self.assertTrue(any(abs(point[0] - 8.8) <= 4.0e-5 and abs(point[2] - 10.577099) <= 4.0e-5 for point in mouth), "missing 45-degree teardrop apex")
+        self.assertAlmostEqual((min_x + max_x) * 0.5, 8.2, delta=4.0e-5)
+        self.assertAlmostEqual(max_z, 16.21325, delta=4.0e-5)
+        self.assertAlmostEqual(min_z, 11.930125, delta=4.0e-5)
+        self.assertTrue(any(abs(point[0] - 8.2) <= 4.0e-5 and abs(point[2] - 11.930125) <= 4.0e-5 for point in mouth), "missing 45-degree teardrop apex")
 
         mechanism = DIMENSIONS["pencil_collet_design"]["compression_mechanism"]
         bore = mechanism["clearance_bore"]
@@ -809,13 +839,13 @@ class CenterScribeVerification(unittest.TestCase):
         self.assertEqual(bore["minimum_inscribed_radial_clearance_for_m3_mm"], 0.205)
         self.assertEqual(bore["arc_segments"], 24)
         self.assertIn("270-degree circular arc", bore["profile"])
-        self.assertIn("tangent", bore["profile"])
-        self.assertEqual(bore["floor_apex_depth_below_center_mm"], 2.422901)
+        self.assertIn("48.3-degree pointed floor", bore["profile"])
+        self.assertEqual(bore["floor_apex_depth_below_center_mm"], 2.569875)
         walls = DIMENSIONS["pencil_collet_design"]["wall_clearances_mm"]
-        self.assertEqual(walls["pinch_bore_to_hex_socket_x"], 3.38675)
-        self.assertEqual(walls["pinch_bore_to_outer_x"], 2.68675)
-        self.assertEqual(walls["pinch_bore_below"], 2.577099)
-        self.assertEqual(walls["pinch_bore_above"], 3.28675)
+        self.assertEqual(walls["pinch_bore_to_hex_socket_x"], 2.78675)
+        self.assertEqual(walls["pinch_bore_to_outer_x"], 3.28675)
+        self.assertEqual(walls["pinch_bore_below"], 3.930125)
+        self.assertEqual(walls["pinch_bore_above"], 3.78675)
         self.assertGreaterEqual(walls["pinch_bore_below"], 1.5)
         self.assertGreaterEqual(walls["pinch_bore_above"], 1.5)
 
@@ -825,9 +855,9 @@ class CenterScribeVerification(unittest.TestCase):
         self.assertEqual(len(measurements), 8)
         for measurement in measurements:
             self.assertGreaterEqual(measurement["point_count"], 24, "incomplete bore boundary at y=%g" % measurement["y"])
-            self.assertAlmostEqual(measurement["area"], 9.806831, delta=0.002)
-            self.assertAlmostEqual(measurement["center"][0], 8.8, delta=0.002)
-            self.assertAlmostEqual(measurement["center"][1], 13.0, delta=0.002)
+            self.assertAlmostEqual(measurement["area"], 9.984883, delta=0.002)
+            self.assertAlmostEqual(measurement["center"][0], 8.2, delta=0.002)
+            self.assertAlmostEqual(measurement["center"][1], 14.5, delta=0.002)
             self.assertGreaterEqual(measurement["diameter"], 3.4, "maximum inscribed diameter is too small at y=%g" % measurement["y"])
             self.assertGreaterEqual(measurement["radius"] - 1.5, 0.2, "M3 radial clearance is too small at y=%g" % measurement["y"])
             self.assertTrue(measurement["nominal_inside"], "nominal screw center is outside the bore at y=%g" % measurement["y"])
@@ -844,8 +874,8 @@ class CenterScribeVerification(unittest.TestCase):
         self.assertTrue(continuity["nominal_inside"])
         self.assertGreaterEqual(continuity["diameter"], 3.4)
         self.assertGreaterEqual(continuity["nominal_diameter"], 3.4)
-        self.assertAlmostEqual(continuity["center"][0], 8.8, delta=0.002)
-        self.assertAlmostEqual(continuity["center"][1], 13.0, delta=0.002)
+        self.assertAlmostEqual(continuity["center"][0], 8.2, delta=0.002)
+        self.assertAlmostEqual(continuity["center"][1], 14.5, delta=0.002)
         for edge_coverage in continuity["coverage"]:
             merged = merge_intervals(edge_coverage)
             self.assertEqual(len(merged), 2, "one bore edge does not span both clamp ears")
@@ -860,7 +890,7 @@ class CenterScribeVerification(unittest.TestCase):
             pocket = [
                 point
                 for point in points
-                if abs(point[1] - y_plane) <= 4.0e-5 and 5.4 <= point[0] <= 12.1 and 9.0 <= point[2] <= 17.0
+                if abs(point[1] - y_plane) <= 4.0e-5 and 5.2 <= point[0] <= 11.2 and 9.5 <= point[2] <= 18.0
             ]
             self.assertGreaterEqual(len(pocket), minimum_count, "missing nut pocket contour at y=%g" % y_plane)
             min_x = min(point[0] for point in pocket)
@@ -868,9 +898,9 @@ class CenterScribeVerification(unittest.TestCase):
             min_z = min(point[2] for point in pocket)
             max_z = max(point[2] for point in pocket)
             self.assertAlmostEqual(max_x - min_x, 5.8, delta=4.0e-5)
-            self.assertAlmostEqual((min_x + max_x) * 0.5, 8.8, delta=4.0e-5)
-            self.assertAlmostEqual(min_z, 9.651368, delta=4.0e-5)
-            self.assertAlmostEqual(max_z, 16.348632, delta=4.0e-5)
+            self.assertAlmostEqual((min_x + max_x) * 0.5, 8.2, delta=4.0e-5)
+            self.assertAlmostEqual(min_z, 9.715815, delta=4.0e-5)
+            self.assertAlmostEqual(max_z, 17.848632, delta=4.0e-5)
 
         pocket_data = DIMENSIONS["pencil_collet_design"]["compression_mechanism"]["captive_nut_pocket"]
         self.assertEqual(pocket_data["standard_nut_across_flats_mm"], 5.5)
@@ -882,12 +912,36 @@ class CenterScribeVerification(unittest.TestCase):
         self.assertAlmostEqual(screw_reach, 15.5, places=6)
         self.assertLessEqual(screw_reach, DIMENSIONS["pencil_collet_design"]["compression_mechanism"]["minimum_screw_length_mm"])
         walls = DIMENSIONS["pencil_collet_design"]["wall_clearances_mm"]
-        self.assertEqual(walls["nut_pocket_to_outer_x"], 1.5)
-        self.assertEqual(walls["nut_pocket_to_hex_socket_x"], 2.2)
+        self.assertEqual(walls["nut_pocket_to_outer_x"], 2.1)
+        self.assertEqual(walls["nut_pocket_to_hex_socket_x"], 1.6)
         self.assertGreaterEqual(walls["nut_pocket_below"], 1.5)
         self.assertGreaterEqual(walls["nut_pocket_above"], 1.5)
 
     def test_print_orientation_has_no_horizontal_downfaces_above_bed(self):
+        for filename in STL_FILES:
+            parsed = parse_binary_stl(CAD / filename)
+            zmin = min(point[2] for triangle in parsed["triangles"] for point in triangle["vertices"])
+            strict_over45 = 0.0
+            bed_contact = 0.0
+            for triangle in parsed["triangles"]:
+                vertices = triangle["vertices"]
+                normal_vector = cross(sub(vertices[1], vertices[0]), sub(vertices[2], vertices[0]))
+                normal_length = length(normal_vector)
+                if normal_length <= 1.0e-9:
+                    continue
+                nx = normal_vector[0] / normal_length
+                ny = normal_vector[1] / normal_length
+                nz = normal_vector[2] / normal_length
+                area = normal_length * 0.5
+                horizontal = math.hypot(nx, ny)
+                centroid_z = sum(point[2] for point in vertices) / 3.0
+                if nz < 0.0 and math.degrees(math.atan2(-nz, horizontal)) > 45.0 and centroid_z > 0.25:
+                    strict_over45 += area
+                if nz < 0.0 and horizontal <= 1.0e-8 and all(abs(point[2] - zmin) <= 1.0e-6 for point in vertices):
+                    bed_contact += area
+            self.assertEqual(zmin, 0.0, filename + " is not seated exactly at z=0")
+            self.assertGreater(bed_contact, 0.0, filename + " has no planar bed contact")
+            self.assertEqual(strict_over45, 0.0, filename + " has strict over-45-degree downward area")
         _path, _names, root = load_3mf()
         namespace = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
         items = root.findall(".//m:item", namespace)
@@ -1025,7 +1079,12 @@ class CenterScribeVerification(unittest.TestCase):
                     "",
                     source,
                 )
+                source = source.replace(
+                    '<link rel="canonical" href="https' + '://aariv.xyz/centerscribe-jig/" />',
+                    "",
+                )
             self.assertNotRegex(source, r"https?://", name + " must not reference a network URL")
+        self.assertEqual(html.count('<link rel="canonical" href="https' + '://aariv.xyz/centerscribe-jig/" />'), 1)
         self.assertNotRegex(js, r"fetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|import\s*\(")
         self.assertIn('src="app.js"', html)
         self.assertIn('href="styles.css"', html)

@@ -140,7 +140,7 @@
     ],
     "type": "rigid symmetric two-pin twist-to-center beam"
   },
-  "coordinate_system": "STL use coordinates: x follows the rigid beam, y follows beam width, z=0 is the board-contact face, positive z passes up through the beam, negative z protrudes below the board-contact face",
+  "coordinate_system": "committed STLs are print coordinates with zmin exactly 0; use-coordinate dimensions are x follows the rigid beam, y follows beam width, z=0 is the board-contact face, positive z passes up through the beam, negative z protrudes below the board-contact face",
   "design_status": "unprinted parametric prototype; geometry is validated, but slicing, printing, measurement, and physical test-fit evidence are still required",
   "files": {
     "centerscribe_body.stl": {
@@ -148,12 +148,12 @@
         "max": [
           64.0,
           20.0,
-          8.0
+          14.0
         ],
         "min": [
           -68.0,
           -20.0,
-          -6.0
+          0.0
         ],
         "size": [
           132.0,
@@ -178,12 +178,12 @@
         "max": [
           14.8,
           4.8,
-          11.0
+          24.0
         ],
         "min": [
           -14.8,
           -4.8,
-          -13.0
+          0.0
         ],
         "size": [
           29.6,
@@ -208,7 +208,7 @@
         "max": [
           13.2,
           8.0,
-          18.0
+          20.0
         ],
         "min": [
           -7.0,
@@ -218,23 +218,23 @@
         "size": [
           20.2,
           16.0,
-          18.0
+          20.0
         ]
       },
-      "byte_length": 29284,
-      "triangle_count": 584,
+      "byte_length": 29084,
+      "triangle_count": 580,
       "validation": {
         "connected_components": 1,
         "consistent_outward_winding": true,
         "positive_signed_volume": true,
         "problems": [],
-        "signed_volume_mm3": 2960.802,
+        "signed_volume_mm3": 3478.264,
         "watertight_edge_pairs": true
       },
-      "vertex_count": 290
+      "vertex_count": 288
     },
     "centerscribe_zero_support_plate.3mf": {
-      "byte_length": 57449,
+      "byte_length": 57303,
       "object_count": 3
     }
   },
@@ -280,7 +280,7 @@
     ],
     "clamp_boss_z_range_mm": [
       8.0,
-      18.0
+      20.0
     ],
     "compression_mechanism": {
       "action": "tightening the screw draws the two ear regions toward one another and closes the parallel split around the pencil",
@@ -288,33 +288,36 @@
         "back_y_mm": 5.1,
         "depth_along_y_mm": 2.9,
         "flat_clearance_per_side_mm": 0.15,
+        "lower_apex_depth_below_center_mm": 4.784185,
         "opening": "positive-y outer clamp face",
         "pocket_across_flats_mm": 5.8,
-        "retention_note": "the hex pocket resists nut rotation and the engaged screw captures the nut axially; the insertion mouth is intentionally open",
+        "print_safe_lower_chamfer_degrees": 47.0,
+        "retention_note": "the upper hex flats resist nut rotation and the engaged screw captures the nut axially; the insertion mouth is intentionally open",
         "standard_nut_across_flats_mm": 5.5,
         "standard_nut_nominal_thickness_mm": 2.4
       },
       "clearance_bore": {
         "arc_segments": 24,
         "center_xz_mm": [
-          8.8,
-          13.0
+          8.2,
+          14.5
         ],
-        "floor_apex_depth_below_center_mm": 2.422901,
+        "floor_apex_depth_below_center_mm": 2.569875,
+        "floor_plane_angle_above_horizontal_degrees": 48.3,
         "minimum_inscribed_diameter_mm": 3.41,
         "minimum_inscribed_radial_clearance_for_m3_mm": 0.205,
         "nominal_circular_diameter_mm": 3.4,
         "polygon_circumscribed_diameter_mm": 3.4265,
         "print_orientation_note": "the part is inverted for printing, so the pointed floor becomes the bore ceiling",
-        "profile": "compensated 24-facet 270-degree circular arc with 45-degree tangent pointed floor in use orientation",
+        "profile": "compensated 24-facet 270-degree circular arc with a steep 48.3-degree pointed floor in use orientation",
         "radial_clearance_for_m3_mm": 0.2
       },
       "minimum_screw_length_mm": 16.0,
       "required_hardware": "one M3 hex nut and one M3x16 mm screw; hardware is not part of the printed mesh and fit is unmeasured",
       "screw_axis": "y",
       "screw_center_xz_mm": [
-        8.8,
-        13.0
+        8.2,
+        14.5
       ],
       "type": "M3 pinch screw through split ears with a captive hex nut pocket"
     },
@@ -322,11 +325,11 @@
     "hex_socket_across_flats_mm": 7.4,
     "hex_socket_flat_clearance_mm": 0.2,
     "hex_socket_nominal_pencil_mm": 7.0,
-    "internal_overhangs": "no horizontal internal ceilings in the supplied inverted print orientation; validate the small horizontal bores in a slicer because no physical print exists yet",
+    "internal_overhangs": "no strict over-45-degree downward area in the supplied inverted print orientation; validate in a slicer because no physical print exists yet",
     "lower_shank_diameter_mm": 12.0,
-    "minimum_load_bearing_wall_mm": 1.5,
+    "minimum_load_bearing_wall_mm": 1.6,
     "minimum_shank_wall_at_hex_corner_mm": 1.727608,
-    "overall_height_mm": 18.0,
+    "overall_height_mm": 20.0,
     "parallel_split": {
       "closing_travel_mm": 1.045869,
       "half_width_mm": 0.522934,
@@ -338,14 +341,14 @@
     "shank_length_mm": 8.0,
     "type": "split pinch-clamp hex collet with M3 screw and captive hex-nut pocket",
     "wall_clearances_mm": {
-      "nut_pocket_above": 1.651368,
-      "nut_pocket_below": 1.651368,
-      "nut_pocket_to_hex_socket_x": 2.2,
-      "nut_pocket_to_outer_x": 1.5,
-      "pinch_bore_above": 3.28675,
-      "pinch_bore_below": 2.577099,
-      "pinch_bore_to_hex_socket_x": 3.38675,
-      "pinch_bore_to_outer_x": 2.68675,
+      "nut_pocket_above": 2.151368,
+      "nut_pocket_below": 1.715815,
+      "nut_pocket_to_hex_socket_x": 1.6,
+      "nut_pocket_to_outer_x": 2.1,
+      "pinch_bore_above": 3.78675,
+      "pinch_bore_below": 3.930125,
+      "pinch_bore_to_hex_socket_x": 2.78675,
+      "pinch_bore_to_outer_x": 3.28675,
       "shank_at_hex_corner": 1.727608
     }
   },
@@ -363,10 +366,10 @@
     },
     "layer_height_mm": 0.2,
     "orientation": {
-      "cad_stls": "use coordinates, not print orientation",
-      "centerscribe_body": "in the 3MF the beam is inverted so its broad top face is on the plate and the end lip points upward",
-      "centerscribe_guide_pins": "in the 3MF the flange faces are on the plate and the shafts point upward",
-      "centerscribe_pencil_collet": "in the 3MF the broad clamp-head face is on the plate and the shank points upward"
+      "cad_stls": "print orientation with zmin exactly 0 on a broad planar face",
+      "centerscribe_body": "beam inverted from use orientation so its broad top face is on the plate and the end lip points upward",
+      "centerscribe_guide_pins": "flange faces are on the plate and the shafts point upward",
+      "centerscribe_pencil_collet": "broad clamp-head face is on the plate and the shank points upward"
     },
     "pin_infill_percent": 60,
     "pin_material": "PETG preferred",
@@ -379,7 +382,7 @@
     "objects": [
       {
         "object": "centerscribe_body_inverted_zero_support",
-        "orientation": "inverted from use orientation, flat broad face on plate",
+        "orientation": "print-oriented STL, flat broad face on plate",
         "placed_bounding_box_mm": {
           "max": [
             139.0,
@@ -396,12 +399,12 @@
         "translation_mm": [
           75.0,
           35.0,
-          8.0
+          0.0
         ]
       },
       {
         "object": "centerscribe_guide_pins_inverted_zero_support",
-        "orientation": "inverted from use orientation, flat broad face on plate",
+        "orientation": "print-oriented STL, flat broad face on plate",
         "placed_bounding_box_mm": {
           "max": [
             36.8,
@@ -418,17 +421,17 @@
         "translation_mm": [
           22.0,
           8.0,
-          11.0
+          0.0
         ]
       },
       {
         "object": "centerscribe_pencil_collet_inverted_zero_support",
-        "orientation": "inverted from use orientation, flat broad face on plate",
+        "orientation": "print-oriented STL, flat broad face on plate",
         "placed_bounding_box_mm": {
           "max": [
             35.2,
             73.5,
-            18.0
+            20.0
           ],
           "min": [
             15.0,
@@ -440,7 +443,7 @@
         "translation_mm": [
           22.0,
           65.5,
-          18.0
+          0.0
         ]
       }
     ],

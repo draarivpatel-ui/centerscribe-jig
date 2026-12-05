@@ -77,14 +77,14 @@ mat_text = material("label ink", (1.0, 0.78, 0.18, 1.0), 0.3)
 mat_edge = material("plate edge", (0.05, 0.14, 0.16, 1.0), 0.5)
 
 parts = [
-    ("centerscribe_body.stl", mat_body, (75.0, 35.0, 8.0), "body inverted for zero-support print"),
-    ("centerscribe_guide_pins.stl", mat_pin, (22.0, 8.0, 11.0), "guide pins inverted for zero-support print"),
-    ("centerscribe_pencil_collet.stl", mat_collet, (22.0, 65.5, 18.0), "pinch-clamp collet inverted for zero-support print"),
+    ("centerscribe_body.stl", mat_body, (75.0, 35.0, 0.0), "body inverted for zero-support print"),
+    ("centerscribe_guide_pins.stl", mat_pin, (22.0, 8.0, 0.0), "guide pins inverted for zero-support print"),
+    ("centerscribe_pencil_collet.stl", mat_collet, (22.0, 65.5, 0.0), "pinch-clamp collet inverted for zero-support print"),
 ]
 for filename, mat, loc, label in parts:
     obj = import_stl(filename)
     obj.name = label
-    obj.rotation_euler = (math.radians(180.0), 0.0, 0.0)
+    obj.rotation_euler = (0.0, 0.0, 0.0)
     obj.location = loc
     obj.data.materials.append(mat)
     for poly in obj.data.polygons:

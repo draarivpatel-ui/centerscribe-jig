@@ -7,10 +7,10 @@ three binary STL files, a zero-support print-plate 3MF, and dimensions.json.
 Meshes are validated for paired edges, consistent winding, positive signed
 volume, and non-degenerate triangles before any file is written.
 
-STL coordinates are use coordinates: z=0 is the board-contact face of the
-beam, positive z is upward through the beam, and negative z protrudes below
-the board-contact face.  The 3MF rotates the parts into their print
-orientations and lays them out on one plate.
+STL coordinates are print coordinates: each printable part is rotated from
+its use pose onto a broad flat face and translated so its minimum z is exactly
+zero.  The use-coordinate dimensions remain documented in dimensions.json.
+The 3MF uses the same print-oriented meshes and lays them out on one plate.
 """
 
 import argparse
@@ -69,7 +69,7 @@ CENTER_BORE_FACETS = 48
 COLLET_SHANK_DIAMETER = 12.0
 COLLET_SHANK_RADIUS = COLLET_SHANK_DIAMETER / 2.0
 COLLET_RADIAL_CLEARANCE = round((CENTER_BORE_DIAMETER - COLLET_SHANK_DIAMETER) * 0.5, 6)
-COLLET_HEIGHT = 18.0
+COLLET_HEIGHT = 20.0
 COLLET_SHANK_LENGTH = BODY_THICKNESS
 COLLET_HEAD_XMIN = -7.0
 COLLET_HEAD_XMAX = 13.2
@@ -82,8 +82,8 @@ NOMINAL_PENCIL_ACROSS_FLATS = 7.0
 
 # M3 pinch-clamp hardware.  The screw axis is y, tangent to the parallel split,
 # so tightening the screw pulls the two slit faces toward one another.
-PINCH_SCREW_CENTER_X = 8.8
-PINCH_SCREW_CENTER_Z = 13.0
+PINCH_SCREW_CENTER_X = 8.2
+PINCH_SCREW_CENTER_Z = 14.5
 M3_SCREW_MAJOR_DIAMETER = 3.0
 M3_CLEARANCE_RADIUS = 1.7
 M3_CLEARANCE_FACET_MARGIN = 0.005
@@ -94,12 +94,18 @@ M3_CLEARANCE_INSCRIBED_COMPENSATION = 1.0 / math.cos(
     M3_CLEARANCE_ARC_SPAN_RAD / (2.0 * M3_CLEARANCE_ARC_SEGMENTS)
 )
 M3_CLEARANCE_POLYGON_RADIUS = M3_CLEARANCE_INSCRIBED_RADIUS * M3_CLEARANCE_INSCRIBED_COMPENSATION
-M3_CLEARANCE_APEX_DEPTH = math.sqrt(2.0) * M3_CLEARANCE_POLYGON_RADIUS
+M3_CLEARANCE_APEX_DEPTH = 1.5 * M3_CLEARANCE_POLYGON_RADIUS
 M3_NUT_ACROSS_FLATS = 5.5
 NUT_POCKET_ACROSS_FLATS = 5.8
 NUT_POCKET_DEPTH = 2.9
 NUT_POCKET_BACK_Y = COLLET_HEAD_HALF_WIDTH_Y - NUT_POCKET_DEPTH
 NUT_POCKET_FLAT_CLEARANCE = round((NUT_POCKET_ACROSS_FLATS - M3_NUT_ACROSS_FLATS) * 0.5, 6)
+NUT_POCKET_CIRCUMRADIUS = NUT_POCKET_ACROSS_FLATS / math.sqrt(3.0)
+NUT_POCKET_SAFE_CHAMFER_DEGREES = 47.0
+NUT_POCKET_LOWER_APEX_DEPTH = (
+    NUT_POCKET_CIRCUMRADIUS * 0.5
+    + (NUT_POCKET_ACROSS_FLATS * 0.5) * math.tan(math.radians(NUT_POCKET_SAFE_CHAMFER_DEGREES))
+)
 M3_NUT_NOMINAL_THICKNESS = 2.4
 M3_MINIMUM_SCREW_LENGTH = 16.0
 
@@ -768,14 +774,22 @@ def teardrop_xz_points(cx, cz):
     return points
 
 
-def nut_hex_xz_points(cx, cz, across_flats):
+def printable_nut_pocket_xz_points(cx, cz, across_flats):
+    # The upper hexagon sides still key the nut against rotation.  The two
+    # lower shallow hex edges are replaced by a deeper steep-sided pointed
+    # floor.  In use coordinates that floor is below the nut; after the part
+    # is inverted for printing it becomes a 47-degree chamfered cavity ceiling,
+    # which is inside the strict 45-degree overhang gate with margin.
     circumradius = across_flats / math.sqrt(3.0)
+    half_flat = across_flats * 0.5
+    lower_apex_z = cz - NUT_POCKET_LOWER_APEX_DEPTH
     return [
-        (
-            cx + circumradius * math.cos(math.radians(90.0 + 60.0 * index)),
-            cz + circumradius * math.sin(math.radians(90.0 + 60.0 * index)),
-        )
-        for index in range(6)
+        (cx, cz + circumradius),
+        (cx - half_flat, cz + circumradius * 0.5),
+        (cx - half_flat, cz - circumradius * 0.5),
+        (cx, lower_apex_z),
+        (cx + half_flat, cz - circumradius * 0.5),
+        (cx + half_flat, cz + circumradius * 0.5),
     ]
 
 
@@ -844,7 +858,7 @@ def build_pencil_collet_mesh():
         "printable M3 pinch clearance bore",
     )
     nut_pocket = extrude_xz(
-        nut_hex_xz_points(PINCH_SCREW_CENTER_X, PINCH_SCREW_CENTER_Z, NUT_POCKET_ACROSS_FLATS),
+        printable_nut_pocket_xz_points(PINCH_SCREW_CENTER_X, PINCH_SCREW_CENTER_Z, NUT_POCKET_ACROSS_FLATS),
         NUT_POCKET_BACK_Y,
         COLLET_HEAD_HALF_WIDTH_Y + 0.3,
         "M3 captive hex nut pocket",
@@ -874,13 +888,42 @@ def mesh_record(mesh, byte_length):
     }
 
 
-def rotate_x180(point):
-    return (point[0], -point[1], -point[2])
+def print_oriented_copy(mesh, use_top_z):
+    # Rotate the use-coordinate mesh 180 degrees about x, then translate z so
+    # the broad use-top face sits exactly on z=0.  The rotation determinant is
+    # +1, so outward winding and positive signed volume are preserved.
+    oriented = Mesh(mesh.name)
+    transformed = []
+    for ia, ib, ic in mesh.triangles:
+        pa = mesh.vertices[ia]
+        pb = mesh.vertices[ib]
+        pc = mesh.vertices[ic]
+        transformed.append(
+            (
+                (pa[0], -pa[1], use_top_z - pa[2]),
+                (pb[0], -pb[1], use_top_z - pb[2]),
+                (pc[0], -pc[1], use_top_z - pc[2]),
+            )
+        )
+    min_z = min(point[2] for triangle in transformed for point in triangle)
+    for pa, pb, pc in transformed:
+        oriented.add_triangle(
+            (pa[0], pa[1], pa[2] - min_z),
+            (pb[0], pb[1], pb[2] - min_z),
+            (pc[0], pc[1], pc[2] - min_z),
+        )
+    validation = oriented.validate()
+    if validation["problems"]:
+        raise RuntimeError(mesh.name + " print orientation failed validation: " + "; ".join(validation["problems"]))
+    box = oriented.bounding_box()
+    if box["min"][2] != 0.0:
+        raise RuntimeError(mesh.name + " print orientation minimum z is " + repr(box["min"][2]))
+    return oriented
 
 
 def transformed_vertices(mesh, transform):
-    if transform == "rotate_x180":
-        return [rotate_x180(point) for point in mesh.vertices]
+    if transform == "identity":
+        return [tuple(point) for point in mesh.vertices]
     raise RuntimeError("unknown transform " + transform)
 
 
@@ -889,26 +932,26 @@ def xml_number(value):
 
 
 def write_zero_support_3mf(meshes, path):
-    # The STL use orientation is inverted for printing.  Rotation by 180 deg
-    # about x has determinant +1, so winding remains outward and positive.
+    # The committed STLs are already in their inverted print orientations,
+    # so the plate only translates them in x and y.
     object_specs = [
         {
             "filename": "centerscribe_body.stl",
             "object_name": "centerscribe_body_inverted_zero_support",
-            "transform": "rotate_x180",
-            "translation": (75.0, 35.0, 8.0),
+            "transform": "identity",
+            "translation": (75.0, 35.0, 0.0),
         },
         {
             "filename": "centerscribe_guide_pins.stl",
             "object_name": "centerscribe_guide_pins_inverted_zero_support",
-            "transform": "rotate_x180",
-            "translation": (22.0, 8.0, 11.0),
+            "transform": "identity",
+            "translation": (22.0, 8.0, 0.0),
         },
         {
             "filename": "centerscribe_pencil_collet.stl",
             "object_name": "centerscribe_pencil_collet_inverted_zero_support",
-            "transform": "rotate_x180",
-            "translation": (22.0, 65.5, 18.0),
+            "transform": "identity",
+            "translation": (22.0, 65.5, 0.0),
         },
     ]
 
@@ -931,7 +974,7 @@ def write_zero_support_3mf(meshes, path):
             {
                 "object": spec["object_name"],
                 "source_stl": spec["filename"],
-                "orientation": "inverted from use orientation, flat broad face on plate",
+                "orientation": "print-oriented STL, flat broad face on plate",
                 "translation_mm": [tx, ty, tz],
                 "placed_bounding_box_mm": {
                     "min": [round(min_x, 3), round(min_y, 3), round(min_z, 3)],
@@ -996,10 +1039,19 @@ def capacity_mm(span):
 
 def write_outputs(output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
-    meshes = {
+    use_meshes = {
         "centerscribe_body.stl": build_body_mesh(),
         "centerscribe_guide_pins.stl": build_guide_pins_mesh(),
         "centerscribe_pencil_collet.stl": build_pencil_collet_mesh(),
+    }
+    use_top_z = {
+        "centerscribe_body.stl": BODY_THICKNESS,
+        "centerscribe_guide_pins.stl": 11.0,
+        "centerscribe_pencil_collet.stl": COLLET_HEIGHT,
+    }
+    meshes = {
+        filename: print_oriented_copy(mesh, use_top_z[filename])
+        for filename, mesh in use_meshes.items()
     }
     byte_lengths = {}
     for filename, mesh in meshes.items():
@@ -1025,7 +1077,7 @@ def write_outputs(output_dir):
         "pinch_bore_above": round(COLLET_HEIGHT - (PINCH_SCREW_CENTER_Z + M3_CLEARANCE_POLYGON_RADIUS), 6),
         "nut_pocket_to_hex_socket_x": round(PINCH_SCREW_CENTER_X - NUT_POCKET_ACROSS_FLATS * 0.5 - PENCIL_HEX_ACROSS_FLATS * 0.5, 6),
         "nut_pocket_to_outer_x": round(COLLET_HEAD_XMAX - (PINCH_SCREW_CENTER_X + NUT_POCKET_ACROSS_FLATS * 0.5), 6),
-        "nut_pocket_below": round(PINCH_SCREW_CENTER_Z - nut_pocket_circumradius - COLLET_SHANK_LENGTH, 6),
+        "nut_pocket_below": round(PINCH_SCREW_CENTER_Z - NUT_POCKET_LOWER_APEX_DEPTH - COLLET_SHANK_LENGTH, 6),
         "nut_pocket_above": round(COLLET_HEIGHT - (PINCH_SCREW_CENTER_Z + nut_pocket_circumradius), 6),
     }
     minimum_collet_wall = min(collet_wall_clearances.values())
@@ -1033,7 +1085,7 @@ def write_outputs(output_dir):
     dimensions = {
         "units": "mm",
         "generator": "cad/generate_centerscribe.py",
-        "coordinate_system": "STL use coordinates: x follows the rigid beam, y follows beam width, z=0 is the board-contact face, positive z passes up through the beam, negative z protrudes below the board-contact face",
+        "coordinate_system": "committed STLs are print coordinates with zmin exactly 0; use-coordinate dimensions are x follows the rigid beam, y follows beam width, z=0 is the board-contact face, positive z passes up through the beam, negative z protrudes below the board-contact face",
         "design_status": "unprinted parametric prototype; geometry is validated, but slicing, printing, measurement, and physical test-fit evidence are still required",
         "centering_system": {
             "type": "rigid symmetric two-pin twist-to-center beam",
@@ -1160,9 +1212,10 @@ def write_outputs(output_dir):
                     "radial_clearance_for_m3_mm": round(M3_CLEARANCE_RADIUS - M3_SCREW_MAJOR_DIAMETER * 0.5, 6),
                     "minimum_inscribed_radial_clearance_for_m3_mm": round(M3_CLEARANCE_INSCRIBED_RADIUS - M3_SCREW_MAJOR_DIAMETER * 0.5, 6),
                     "arc_segments": M3_CLEARANCE_ARC_SEGMENTS,
-                    "profile": "compensated 24-facet 270-degree circular arc with 45-degree tangent pointed floor in use orientation",
+                    "profile": "compensated 24-facet 270-degree circular arc with a steep 48.3-degree pointed floor in use orientation",
                     "print_orientation_note": "the part is inverted for printing, so the pointed floor becomes the bore ceiling",
                     "floor_apex_depth_below_center_mm": round(teardrop_floor_depth, 6),
+                    "floor_plane_angle_above_horizontal_degrees": 48.3,
                     "center_xz_mm": [PINCH_SCREW_CENTER_X, PINCH_SCREW_CENTER_Z],
                 },
                 "captive_nut_pocket": {
@@ -1173,12 +1226,14 @@ def write_outputs(output_dir):
                     "depth_along_y_mm": NUT_POCKET_DEPTH,
                     "back_y_mm": NUT_POCKET_BACK_Y,
                     "opening": "positive-y outer clamp face",
-                    "retention_note": "the hex pocket resists nut rotation and the engaged screw captures the nut axially; the insertion mouth is intentionally open",
+                    "retention_note": "the upper hex flats resist nut rotation and the engaged screw captures the nut axially; the insertion mouth is intentionally open",
+                    "print_safe_lower_chamfer_degrees": NUT_POCKET_SAFE_CHAMFER_DEGREES,
+                    "lower_apex_depth_below_center_mm": round(NUT_POCKET_LOWER_APEX_DEPTH, 6),
                 },
             },
             "wall_clearances_mm": collet_wall_clearances,
             "minimum_load_bearing_wall_mm": round(minimum_collet_wall, 6),
-            "internal_overhangs": "no horizontal internal ceilings in the supplied inverted print orientation; validate the small horizontal bores in a slicer because no physical print exists yet",
+            "internal_overhangs": "no strict over-45-degree downward area in the supplied inverted print orientation; validate in a slicer because no physical print exists yet",
         },
         "zero_support_plate": {
             "file": "cad/centerscribe_zero_support_plate.3mf",
@@ -1207,10 +1262,10 @@ def write_outputs(output_dir):
             "collet_perimeters": 4,
             "collet_infill_percent": 30,
             "orientation": {
-                "cad_stls": "use coordinates, not print orientation",
-                "centerscribe_body": "in the 3MF the beam is inverted so its broad top face is on the plate and the end lip points upward",
-                "centerscribe_guide_pins": "in the 3MF the flange faces are on the plate and the shafts point upward",
-                "centerscribe_pencil_collet": "in the 3MF the broad clamp-head face is on the plate and the shank points upward",
+                "cad_stls": "print orientation with zmin exactly 0 on a broad planar face",
+                "centerscribe_body": "beam inverted from use orientation so its broad top face is on the plate and the end lip points upward",
+                "centerscribe_guide_pins": "flange faces are on the plate and the shafts point upward",
+                "centerscribe_pencil_collet": "broad clamp-head face is on the plate and the shank points upward",
             },
             "estimated_print_time_minutes": {
                 "centerscribe_body": 110,
